@@ -185,7 +185,10 @@ file URI), `workbench.extensions.uninstallExtension` (with the extension
 identifier), `workbench.action.openSettings`, `workbench.action.reloadWindow`.
 Registering commands that are not declared in `package.json` is fine; declaring
 commands that are never registered is what VS Code warns about — keep both
-lists in sync in `package.json` `contributes`.
+lists in sync in `package.json` `contributes`. All declared commands carry
+`"category": "Private Marketplace"`, which prefixes their command-palette and
+context-menu labels with the extension name (e.g. "Private Marketplace:
+Group by source") — new commands must set the same category.
 
 ### 4.5 Install / update / uninstall mechanics (utils.ts)
 
