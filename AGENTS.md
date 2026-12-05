@@ -398,6 +398,9 @@ vscode.Uri.file(path))`; the code copies the file to
   them; never hand-edit `out/`.
 - Do not commit, push, or publish unless explicitly instructed. Releasing =
   version bump + push to `main` (CI publishes).
+- The upstream remote `origin` (`oxdev03/pvmp`) must **never** be touched:
+  no pushes, no tags, no PRs. The only push target is the `main` remote
+  (`Le0xFF/pvmp`).
 - Treat `package.json` `contributes` and `src/constants.ts` as a coupled pair:
   any rename of a `pvmp.*` command, `privateMarketplace.*` setting, view id,
   or context value must update **both** sides (plus menu `when` clauses).
