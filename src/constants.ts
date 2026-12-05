@@ -18,6 +18,13 @@ export const CONSTANTS = {
   cmdInstall: 'pvmp.install',
   cmdUpdate: 'pvmp.update',
   cmdUninstall: 'pvmp.uninstall',
+  cmdSortNameAsc: 'pvmp.sortNameAsc',
+  cmdSortNameDesc: 'pvmp.sortNameDesc',
+  cmdSortRecent: 'pvmp.sortRecent',
+  propSort: 'privateMarketplace.sort',
+  sortNameAsc: 'nameAsc',
+  sortNameDesc: 'nameDesc',
+  sortRecent: 'recent',
   treeView: 'pvmp-extensions',
   extensionDetailsView: 'pvmp-extension-details',
 };

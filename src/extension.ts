@@ -61,6 +61,16 @@ export function activate(context: vscode.ExtensionContext) {
 
   vscode.commands.registerCommand(CONSTANTS.cmdRefresh, () => extensionViewProvider.refresh());
 
+  const registerSortCommand = (command: string, value: string) =>
+    vscode.commands.registerCommand(command, async () => {
+      await vscode.workspace.getConfiguration('').update(CONSTANTS.propSort, value, vscode.ConfigurationTarget.Global);
+      extensionViewProvider.refresh();
+    });
+
+  registerSortCommand(CONSTANTS.cmdSortNameAsc, CONSTANTS.sortNameAsc);
+  registerSortCommand(CONSTANTS.cmdSortNameDesc, CONSTANTS.sortNameDesc);
+  registerSortCommand(CONSTANTS.cmdSortRecent, CONSTANTS.sortRecent);
+
   vscode.commands.registerCommand(CONSTANTS.cmdView, (pkg: Package) => {
     DetailsPanel.show(pkg, context.extensionUri);
     DetailsPanel.currentPanel?.update(pkg);

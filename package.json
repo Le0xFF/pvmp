@@ -80,6 +80,18 @@
         "command": "pvmp.openSettings",
         "title": "Open Settings",
         "icon": "$(gear)"
+      },
+      {
+        "command": "pvmp.sortNameAsc",
+        "title": "A to Z"
+      },
+      {
+        "command": "pvmp.sortNameDesc",
+        "title": "Z to A"
+      },
+      {
+        "command": "pvmp.sortRecent",
+        "title": "Recently updated"
       }
     ],
     "viewsContainers": {
@@ -105,6 +117,13 @@
       {
         "view": "pvmp-extensions",
         "contents": "No Extensions Found!\n[Add Directory Source](command:pvmp.addSource)"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "pvmp/sort",
+        "label": "Sort Extensions",
+        "icon": "$(list-ordered)"
       }
     ],
     "configuration": [
@@ -154,6 +173,22 @@
             "description": "list of failed auto updates"
           }
         }
+      },
+      {
+        "title": "Private Marketplace",
+        "properties": {
+          "privateMarketplace.sort": {
+            "type": "string",
+            "enum": [
+              "nameAsc",
+              "nameDesc",
+              "recent"
+            ],
+            "default": "nameAsc",
+            "order": 2,
+            "description": "sort order of the extension list (A to Z, Z to A, or recently updated)"
+          }
+        }
       }
     ],
     "menus": {
@@ -177,6 +212,25 @@
           "command": "pvmp.refresh",
           "when": "view == pvmp-extensions",
           "group": "navigation"
+        },
+        {
+          "submenu": "pvmp/sort",
+          "when": "view == pvmp-extensions",
+          "group": "navigation"
+        }
+      ],
+      "pvmp/sort": [
+        {
+          "command": "pvmp.sortNameAsc",
+          "when": "view == pvmp-extensions"
+        },
+        {
+          "command": "pvmp.sortNameDesc",
+          "when": "view == pvmp-extensions"
+        },
+        {
+          "command": "pvmp.sortRecent",
+          "when": "view == pvmp-extensions"
         }
       ],
       "view/item/context": [

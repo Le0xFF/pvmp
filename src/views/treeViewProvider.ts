@@ -4,6 +4,14 @@ import { CONSTANTS } from '../constants';
 import { Package } from '../models/package';
 import { getExtensionSources, getPackages } from '../utils';
 
+const nameOf = (pkg: Package): string => pkg.extension?.name || pkg.id;
+
+const compareByName = (a: Package, b: Package): number =>
+  nameOf(a).localeCompare(nameOf(b), undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id);
+
+const compareByRecent = (a: Package, b: Package): number =>
+  (b.extension?.metadata.publishedAt.getTime() ?? 0) - (a.extension?.metadata.publishedAt.getTime() ?? 0);
+
 export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode> {
   private _onDidChangeTreeData: vscode.EventEmitter<TreeNode | undefined | void> = new vscode.EventEmitter<
     TreeNode | undefined | void
@@ -26,6 +34,16 @@ export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode> {
   async getData(): Promise<Package[]> {
     const packages = await getPackages(getExtensionSources() || []);
     vscode.commands.executeCommand(CONSTANTS.cmdUpdateBadge, packages);
+
+    const sortMode = (await vscode.workspace.getConfiguration('')?.get(CONSTANTS.propSort)) ?? CONSTANTS.sortNameAsc;
+    if (sortMode === CONSTANTS.sortNameDesc) {
+      packages.sort((a, b) => compareByName(b, a));
+    } else if (sortMode === CONSTANTS.sortRecent) {
+      packages.sort(compareByRecent);
+    } else {
+      packages.sort(compareByName);
+    }
+
     return packages;
   }
 }
