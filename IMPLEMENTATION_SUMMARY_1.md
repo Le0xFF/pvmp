@@ -612,3 +612,60 @@ Documentation:
   data reads; its statements remain true under the new behavior)
 
 Nothing was committed; `out/` and `node_modules/` remain generated/ignored.
+
+## Implementation #4 — view title bar button order (VSCodium sorts buttons by title)
+
+Date: 2026-12-05
+Related plan: none (small user-requested change)
+
+### Problem
+
+The user wanted the settings gear button on the far right of the view title
+bar, after the "Update All" button. Reordering the `view/title` menu
+entries in `package.json` had **no visible effect** on VSCodium `1.143`:
+the rendered order stayed `Add, Open, Refresh, Retry, Sort, Update` —
+a perfect A→Z by command title.
+
+### Root cause
+
+The VSCodium build sorts the view title bar's `navigation` group buttons
+**alphabetically by their command title**, ignoring the `package.json`
+contribution order (stock VS Code renders them in contribution order). The
+evidence was the rendered row itself: **A**dd Directory Source, **O**pen
+Settings, **R**efresh Extension Sources, **R**etry Failed Updates,
+**S**ort Extensions, **U**pdate All Extension to Latest — and the same
+pattern in every earlier screenshot (including commands since removed).
+
+### What was changed
+
+- `package.json` command titles gained numeric prefixes in the desired
+  visual order (digits sort before letters in every collation):
+  `1. Add Directory Source`, `2. Refresh Extension Sources`,
+  `3. Retry Failed Updates`, submenu label `4. Sort Extensions`,
+  `5. Update All Extension to Latest`.
+- `pvmp.openSettings` keeps its clean title `Open Settings` — starting
+  with a letter, it now sorts after every numbered button and therefore
+  renders on the **far right** (after "Update All"), as requested.
+- The `view/title` contribution order was also aligned to the same layout
+  (addSource, refresh, retryFailedUpdates, sort, batchUpdate,
+  openSettings), so builds that honor contribution order (stock VS Code)
+  render the identical row.
+- Side effect (accepted): the command palette and button tooltips now show
+  the numbered titles, e.g. "Private Marketplace: 2. Refresh Extension
+  Sources".
+
+### Verification performed
+
+- `package.json` is valid JSON; `npm run build:check`, `npm run lint`, and
+  `npm run format:check` pass.
+- **Manual (user):** after reloading the Extension Development Host, the
+  title bar renders folder, refresh, warning, sort, cloud-upload, gear —
+  with the gear on the far right.
+
+### Files changed
+
+- `package.json` — numeric title prefixes + `view/title` entry order
+- `IMPLEMENTATION_SUMMARY_1.md` — this chapter
+- `AGENTS.md` — VSCodium title-sort quirk documented
+
+Nothing was pushed; `out/` and `node_modules/` remain generated/ignored.
