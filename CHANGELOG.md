@@ -21,8 +21,15 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
   directory, and each row shows the version that source provides
 - Added sort options to the view's title menu: A to Z, Z to A, and
   recently updated
+- `privateMarketplace.checkUpdate` is now a frequency dropdown (off, 1h,
+  6h, 12h, 24h, 1w) instead of a plain on/off toggle; a previous boolean
+  value of `true` is treated as `1h`
 - Repaired the details panel layout (overlapping sections) and hardened the
   webview content security policy
+- Fixed the order of the view's title bar buttons on VSCodium builds (which
+  sort buttons alphabetically by title): the buttons are now numbered
+  ("1. Add Directory Source" … "5. Update All Extension to Latest") and
+  "Open Settings" always stays on the far right
 - Greatly sped up catalog scanning: repeated scans reuse a per-session
   in-memory cache (entries invalidate when a file changes), the scan no
   longer blocks the UI, the tree view populates as files are read, and the
