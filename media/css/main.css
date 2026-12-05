@@ -1,30 +1,27 @@
+body {
+  margin: 0;
+}
+
 .container {
   display: grid;
   grid-template-columns: 1fr 1fr 1fr 1.2fr;
-  grid-template-rows: 130px 1fr 1fr;
-  gap: 1em 0px;
-  grid-auto-flow: row;
+  grid-template-rows: auto auto;
+  gap: 1em;
   grid-template-areas:
     'head head head head'
-    'panel panel panel info'
     'panel panel panel info';
 
-  margin-top: 1em;
-  margin-right: 10vw;
-  margin-left: 10vw;
-  max-height: 100vh;
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: 1em 10vw 2em;
 }
 
 .head {
   display: grid;
-  grid-template-columns: 140px 1fr 1fr;
-  grid-template-rows: 1fr 1fr 1fr;
-  gap: 0px 0px;
-  grid-auto-flow: row;
-  grid-template-areas:
-    'img head-info head-info'
-    'img head-info head-info'
-    'img head-info head-info';
+  grid-template-columns: 140px 1fr;
+  grid-template-areas: 'img head-info';
+  align-items: start;
+  column-gap: 1em;
   grid-area: head;
 }
 
@@ -33,7 +30,10 @@
 }
 
 .img img {
-  height: 115px;
+  max-height: 115px;
+  max-width: 140px;
+  width: auto;
+  height: auto;
 }
 
 .head-info {
@@ -69,10 +69,12 @@
 
 .panel {
   grid-area: panel;
+  min-width: 0;
 }
 
 .info {
   grid-area: info;
+  min-width: 0;
 }
 
 .info h3 {
@@ -124,7 +126,8 @@
 }
 
 .markdown-body {
-  overflow-y: scroll;
+  height: 100%;
+  overflow-y: auto;
   width: 100%;
 }
 
@@ -134,11 +137,12 @@
 }
 
 .panel vscode-panels {
-  margin-right: 1em;
+  height: 72vh;
+  min-height: 320px;
 }
 
 .panel vscode-panels vscode-panel-view {
-  max-height: 68vh; /* BUG: fix once vscode-panel supports inbuilt overflow  */
+  height: 100%;
 }
 
 .preview-tag {
@@ -155,4 +159,28 @@
   --tag-corner-radius: 4px;
   font-size: 9px;
   font-style: italic;
+}
+
+@media (max-width: 760px) {
+  .container {
+    grid-template-columns: 1fr;
+    grid-template-areas:
+      'head'
+      'panel'
+      'info';
+    padding: 1em 4vw 2em;
+  }
+
+  .head {
+    grid-template-columns: 100px 1fr;
+  }
+
+  .img img {
+    max-height: 90px;
+    max-width: 100px;
+  }
+
+  .panel vscode-panels {
+    height: 60vh;
+  }
 }

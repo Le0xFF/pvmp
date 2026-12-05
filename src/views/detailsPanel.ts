@@ -110,6 +110,10 @@ export class DetailsPanel {
       <html>
         <head>
           <meta charset="UTF-8" />
+          <meta
+            http-equiv="Content-Security-Policy"
+            content="default-src 'none'; img-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource}; style-src ${webview.cspSource}; script-src ${webview.cspSource} 'nonce-${nonce}';"
+          />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>${ext.name}</title>
           <link href="${styleMain.toString()}" rel="stylesheet" />
@@ -118,9 +122,7 @@ export class DetailsPanel {
         <body>
           <div class="container">
             <div class="head">
-              <div class="img">
-                <img src="${ext.assets.image}" />
-              </div>
+              <div class="img">${ext.assets.image ? `<img src="${ext.assets.image}" alt="" />` : ''}</div>
               <div class="head-info">
                 <div class="title">
                   <h1>${ext.name}</h1>
