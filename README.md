@@ -32,7 +32,7 @@ To configure Private Marketplace, follow these steps:
 
 2. Open the extension's settings using the gear icon in the extension's view.
    - Enable auto updates by ticking the "Auto Update" checkbox.
-   - Check updates every 1h by ticking the "Check Update" checkbox.
+   - Check for updates on a schedule (off, 1 hour, 6 hours, 12 hours, 24 hours, or 1 week) by choosing a frequency for the "Check Update" setting.
 
 ## Usage
 

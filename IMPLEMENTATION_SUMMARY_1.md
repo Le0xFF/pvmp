@@ -669,3 +669,109 @@ pattern in every earlier screenshot (including commands since removed).
 - `AGENTS.md` — VSCodium title-sort quirk documented
 
 Nothing was pushed; `out/` and `node_modules/` remain generated/ignored.
+
+## Implementation #5 — `privateMarketplace.checkUpdate` frequency dropdown (boolean toggle → string-enum setting)
+
+Date: 2026-12-05
+Related plan: `.kilo/plans/1796502635543-check-update-frequency-dropdown.md`
+
+### Problem
+
+`privateMarketplace.checkUpdate` was a boolean enable-toggle (a checkbox in
+the Settings UI) driving a hardcoded 1-hour `setInterval` refresh of the tree
+view: users could only choose "on" (every hour) or "off". The setting was
+converted into a string-enum frequency dropdown (**Settings UI only** — no
+title-bar menu) with the options `off`, `1h`, `6h`, `12h`, `24h`, `1w` and a
+default of `off`.
+
+### What was changed
+
+#### `package.json`
+
+- `privateMarketplace.checkUpdate` is now `type: string` with
+  `enum: [off, 1h, 6h, 12h, 24h, 1w]`, `default: off`, and
+  `markdownEnumDescriptions` (Disabled / Check every 1 hour / Check every
+  6 hours / Check every 12 hours / Check every 24 hours / Check every
+  1 week); `order: 1` is unchanged, so the Settings UI renders a dropdown
+  instead of a checkbox.
+
+#### `src/constants.ts`
+
+- Six value constants `checkUpdateOff` / `checkUpdate1h` / `checkUpdate6h` /
+  `checkUpdate12h` / `checkUpdate24h` / `checkUpdate1w` plus the mapping
+  `checkUpdatePeriodMs: Record<string, number>` (value → period in ms; `off`
+  maps to 0). The enum values match the `package.json` enum one-to-one.
+
+#### `src/extension.ts`
+
+- The hardcoded hourly `setInterval` was replaced by a **single re-arming
+  `setTimeout`** (`updateCheckerId`): on expiry it logs `Checking for
+Updates`, calls `extensionViewProvider.refresh()` (exactly one catalog
+  rescan per period), and re-arms the identical period. At most one timer is
+  pending at any time; no `setInterval`, no polling. When the value is `off`
+  (the default) no timer is scheduled at all.
+- A value normalizer: a stored boolean `true` → `1h` (the old toggle's only
+  effect), any string used as-is, anything else (`undefined`, `false`, an
+  unexpected string) → `off`.
+- A `stopCheckUpdate()` helper (`clearTimeout`) — called before every new
+  schedule and from the `dispose` wrapper pushed to `context.subscriptions`.
+- A `checkUpdateGeneration` guard: each `startCheckUpdateInterval()`
+  invocation carries a generation marker and aborts after its async setting
+  read if superseded, so rapid setting changes can never double-schedule a
+  second timer chain.
+- The `onDidChangeConfiguration` listener restarts the checker on any change
+  to the setting, including frequency-to-frequency changes (e.g. `1h` →
+  `6h`); the first refresh occurs exactly one full period after each
+  (re)start.
+
+#### Why there is no 1-month option
+
+A `1 month` option was evaluated during planning and **excluded** (removed at
+the user's request): Node.js clamps any `setTimeout`/`setInterval` delay
+greater than 2^31-1 ms (≈ 24.8 days) to 1 ms, so a 30-day timer would become
+a 1 ms busy loop of full catalog rescans. The longest supported period is
+`1w` = 604,800,000 ms, far below that limit; the clamp is recorded in a code
+comment (`src/extension.ts`) so any future >24.8-day period gets chunked
+scheduling instead of a raw delay.
+
+### Behavior after the change
+
+- The Settings UI shows a frequency dropdown (off / 1 hour / 6 hours /
+  12 hours / 24 hours / 1 week); the default `off` keeps default users
+  exactly as before (the old boolean had no default, i.e. undefined ⇒
+  disabled).
+- A user who stored `true` continues to get the 1-hour check; any other
+  unknown value disables the checker.
+- Changing the frequency restarts the timer chain from a fresh full period
+  (no credit for the time already elapsed at the old frequency), matching the
+  old restart-on-toggle behavior.
+
+### Verification performed
+
+- `npm run build:check`, `npm run lint`, and `npm run format:check` pass.
+- `src/` contains no `setInterval` and no hardcoded hourly delay; the
+  `package.json` enum matches the `checkUpdatePeriodMs` keys in
+  `src/constants.ts` one-to-one (no `1mo` value anywhere in `src/` or
+  `package.json`).
+- Manual F5 verification (dropdown rendering, start/stop/restart log
+  messages) is deferred to the user.
+
+### Documentation sync (this step)
+
+- `README.md` — the "Optional:" configuration bullet now describes choosing a
+  frequency for the "Check Update" setting instead of ticking a checkbox.
+- `AGENTS.md` — §4.1 (re-arming `setTimeout` at the selected frequency +
+  generation guard), the §4.6 table row (`string`, default `off`), and the
+  `src/extension.ts` repo-map entry.
+
+### Files changed
+
+- `src/constants.ts` — value constants + `checkUpdatePeriodMs`
+- `src/extension.ts` — re-arming `setTimeout` scheduler, `stopCheckUpdate()`,
+  generation guard, value normalizer
+- `package.json` — `privateMarketplace.checkUpdate` string-enum dropdown,
+  default `off`
+- `README.md`, `AGENTS.md`, `IMPLEMENTATION_SUMMARY_1.md` — documentation
+  sync (this chapter)
+
+Nothing was committed; `out/` and `node_modules/` remain generated/ignored.
