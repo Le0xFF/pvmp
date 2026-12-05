@@ -1,16 +1,20 @@
-# IMPLEMENTATION_SUMMARY_1 — resilient `.vsix` source scanning
+# IMPLEMENTATION_SUMMARY_1 — implementation log
+
+Rolling log of pvmp implementation work; each chapter is one implementation round.
+
+## Implementation #1 — resilient `.vsix` source scanning
 
 Date: 2026-12-05
 Related plan: `.kilo/plans/1796452824167-vsix-scan-error-isolation.md`
 
-## Problem
+### Problem
 
 When a configured source directory contained a non-valid `.vsix`, the entire
 `pvmp-extensions` tree view broke: no extensions were listed at all, and the
 user saw a notification about `h.find is not a function` (minified production
 error text from the esbuild bundle).
 
-## Root cause (two layers)
+### Root cause (two layers)
 
 1. **The `h.find` crash.** `getExtensions()` parsed `extension.vsixmanifest`
    with `new xml2js.Parser({ explicitArray: false })`. With that option, a
@@ -31,9 +35,9 @@ error text from the esbuild bundle).
    (`src/views/treeViewProvider.ts`), so the tree view failed and listed
    nothing, even for sources containing perfectly valid extensions.
 
-## What was changed
+### What was changed
 
-### `src/utils.ts`
+#### `src/utils.ts`
 
 - **`toArray` helper** (`src/utils.ts:95`): normalizes a value parsed with
   `explicitArray: false` (object, array, or `undefined`) into an array.
@@ -58,13 +62,13 @@ skipped: <paths>` — up to 5 full paths, then `(and N more)`. It fires on
   `getPackages` keeps its `Promise<Package[]>` signature; no caller
   (`TreeViewProvider`, `extension.ts`) needed changes.
 
-### `src/types/XmlManifest.ts`
+#### `src/types/XmlManifest.ts`
 
 - `Properties.Property` and `Assets.Asset` are now typed
   `X | X[]` (optional), matching the actual `explicitArray: false` runtime
   shape (single occurrence → object, multiple → array, absent → undefined).
 
-## Behavior after the change
+### Behavior after the change
 
 - A source with a mix of valid and broken `.vsix` files lists **all readable
   extensions**; broken files are excluded from the list.
@@ -75,7 +79,7 @@ skipped: <paths>` — up to 5 full paths, then `(and N more)`. It fires on
 - Manifests with multiple `<Property>`/`<Asset>` elements parse exactly as
   before.
 
-## Implementation notes (deviations discovered while implementing)
+### Implementation notes (deviations discovered while implementing)
 
 - **The plan originally proposed switching to `explicitArray: true`** (the
   xml2js default, via `new xml2js.Parser()`). Empirical verification against
@@ -94,7 +98,7 @@ skipped: <paths>` — up to 5 full paths, then `(and N more)`. It fires on
   `@typescript-eslint/no-floating-promises` is deliberately disabled in this
   codebase (see `AGENTS.md` §7).
 
-## Verification performed
+### Verification performed
 
 No automated test suite exists (per `AGENTS.md` §6/§11), so verification was
 done with fixture `.vsix` files plus the quality gates:
@@ -119,7 +123,7 @@ done with fixture `.vsix` files plus the quality gates:
 - **Quality gates**: `npm run build:check`, `npm run lint`,
   `npm run format:check`, and `npm run bundle` (production esbuild) all pass.
 
-## Suggested manual re-verification
+### Suggested manual re-verification
 
 1. `npm run watch:esbuild` (or press F5 "Run Extension").
 2. In the Extension Development Host, use the view's "Add Directory Source"
@@ -130,9 +134,283 @@ done with fixture `.vsix` files plus the quality gates:
    `no-package-json.vsix`; removing the broken files makes the warning go
    away on the next refresh.
 
-## Files changed
+### Files changed
 
 - `src/utils.ts`
 - `src/types/XmlManifest.ts`
+
+Nothing was committed; `out/` and `node_modules/` remain generated/ignored.
+
+## Implementation #2 — group extensions by source (crash investigation & follow-up fixes)
+
+Date: 2026-12-05
+Related plan: `.kilo/plans/1796465519528-group-extensions-by-source.md`
+
+### 1. Feature: group extensions by source
+
+A new "Group by source" entry was added to the `pvmp/sort` submenu. It is a
+fourth, mutually-exclusive sort mode that restructures the tree from a flat
+list of packages into a two-level tree: one parent node per configured source
+directory, with the packages found in that source as its children.
+
+#### New sort mode
+
+- `pvmp.sortSource` sets `privateMarketplace.sort = "source"`
+  (`src/constants.ts:24` `cmdSortSource`, `src/constants.ts:29` `sortSource`,
+  property key `src/constants.ts:25`); registered via
+  `registerSortCommand(CONSTANTS.cmdSortSource, …)` (`src/extension.ts:75`).
+  It is contributed in `package.json` as a command ("Group by source") plus a
+  `pvmp/sort` submenu entry, and `"source"` was added to the
+  `privateMarketplace.sort` enum.
+- `Package` gained two helpers: `getSources()` (`src/models/package.ts:73`)
+  returns the unique source directories the package's extensions live in, and
+  `hasSource(source)` (`src/models/package.ts:82`) reports whether any version
+  of the package is in a given source.
+
+#### Source attribution in the scan
+
+- The `Extension` model gained a `source: string` field
+  (`src/models/extension.ts:23`): the configured source directory the `.vsix`
+  file was found in.
+- The scan (`getExtensions`, `src/utils.ts:164`) now searches **every**
+  configured source and parses each **unique** `.vsix` path exactly once
+  (`src/utils.ts:169–178`, a `discoveredBy` map dedupes across sources). Each
+  file is then attributed to the **most specific** (longest path-prefix)
+  configured source it lies inside, via `isInsideSource`
+  (`src/utils.ts:136`) and `longestMatchingSource` (`src/utils.ts:145`); the
+  chosen source is looked up at `src/utils.ts:183` and tagged on the extension
+  at `src/utils.ts:200`.
+- Attribution semantics (user-chosen): a nested source directory **shadows**
+  its enclosing source for its own subtree — a file under both a nested and an
+  outer source is attributed to the nested one, so there are no duplicate
+  listings; a file that is only under the outer source keeps the outer source.
+
+#### Tree view in source mode
+
+- `getChildren` (`src/views/treeViewProvider.ts:46`) groups packages by source
+  when the sort mode is `source` (`src/views/treeViewProvider.ts:51–64`): one
+  `SourceGroupNode` per source, sorted by directory name.
+- `SourceGroupNode` (`src/views/treeViewProvider.ts:98`): label = the source
+  directory's `path.basename` (`src/views/treeViewProvider.ts:102`), expanded
+  by default, a `folder` theme icon
+  (`src/views/treeViewProvider.ts:106`), a dim `description` showing the full
+  source path (`src/views/treeViewProvider.ts:107`), and a tooltip of the path
+  plus the extension count (`src/views/treeViewProvider.ts:108`).
+- Its children are the packages that have at least one `.vsix` in that source
+  (`pkg.hasSource`, `src/views/treeViewProvider.ts:69–74`); a package present
+  in several sources therefore appears under **each** of them.
+- In flat (non-source) modes the tree is unchanged: one `TreeNode` per
+  `Package` (`src/views/treeViewProvider.ts:66`).
+
+#### Row display in source mode
+
+- A `TreeNode` under a source group shows the version **that source provides**
+  as dim description text. `TreeNode` keeps an `idScope` (the source path);
+  `scopedExtension` (`src/views/treeViewProvider.ts:115`, resolved at
+  `src/views/treeViewProvider.ts:138`) is the version of the package whose
+  `source` matches that group. The row `description` combines it with the
+  update status, e.g. `v1.2.3 · Update Available`
+  (`src/views/treeViewProvider.ts:140–142`). Flat rows keep the existing
+  "Update Available" / "Up-to-Date" / empty description.
+- `TreeNode.id` is namespaced by scope so the same package under two sources
+  has a distinct id: `` `${idScope}\u0000${pkg.id}` ``
+  (`src/views/treeViewProvider.ts:128`).
+- The details panel "More Info" table gained a `Source` row showing
+  `extension.source` (`src/views/detailsPanel.ts:213–216`).
+
+#### Source-scoped install / update
+
+- `installExtension` (`src/utils.ts:284`) gained an optional `target`
+  parameter (`src/utils.ts:287`); it installs `target ?? pkg.extension`
+  (`src/utils.ts:289`).
+- The `pvmp.install` handler (`src/extension.ts:92`) passes
+  `element.scopedExtension` as the target when the element is a `TreeNode`
+  (`src/extension.ts:98`), so installing/updating from a row under a source
+  group installs the version **that source provides** — not the package's
+  globally selected version. Flat rows (no scope) and the details panel keep
+  the selected-version behavior.
+
+### 2. Crash investigation
+
+#### Symptom
+
+After the source-grouping rewrite, the renderer console reported
+`TypeError: Cannot read properties of undefined (reading 'map')` at
+`workbench.desktop.main.js:5413`, with the DevTools frame on
+`onDidChangeNotification`. It looked like a VSCodium `1.143.17232` renderer
+bug.
+
+#### Red herrings (all ruled out)
+
+| Hypothesis                         | What was done                                                                                | Result                                                                                      |
+| ---------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Warning notification content       | dummy extension firing `showInformation` / `showWarning` (one = our exact scan-failure text) | no crash — notification content/presence is not the trigger                                 |
+| Tree badge value                   | badge disabled (set only when `length > 0`); A/B runs suppressing warn / badge / both        | still crashed — the badge value never mattered for `map`                                    |
+| Persisted notification state       | deleted from `state.vscdb`                                                                   | still crashed                                                                               |
+| Fresh vs. reused profile           | "fresh profiles never crashed"                                                               | **confound:** fresh profiles had no sources configured → no tree children → nothing to wrap |
+| Renderer `onDidChangeNotification` | the original top frame                                                                       | misleading — the real error is mirrored into the renderer console (see below)               |
+
+#### Definitive stack (captured, not inferred)
+
+Captured by hooking `console.error` in the dev-host bundle to re-log the thrown
+`Error`'s own `stack`. The renderer DevTools frame pointed at the minified
+renderer; the **extension-host** frames point into our bundle:
+
+```
+TypeError: Cannot read properties of undefined (reading 'map')
+    at new TreeNode (out/extension.js)                          <- TreeNode ctor diagnostic line
+    at TreeViewProvider.getTreeItem (out/extension.js)
+    at r._fetchChildrenNodes (extensionHostProcess.js)          <- exthost calls getTreeItem on every getChildren() result
+    at async r.getChildren / $getChildren
+```
+
+#### Root cause
+
+`TreeViewProvider.getTreeItem` (before the fix) was:
+
+```ts
+getTreeItem(element) {
+  return element instanceof SourceGroupNode ? element : new TreeNode(element);
+}
+```
+
+The extension host invokes `getTreeItem` on **every** element returned by
+`getChildren()`. In the default (ungrouped) path, `getChildren` already
+returns wrapped `TreeNode` instances
+(`packages.map((pkg) => new TreeNode(pkg))`). Each one failed the
+`instanceof SourceGroupNode` check and fell through to
+`new TreeNode(treeNodeInstance)` — a **double wrap**. The wrapper constructor
+read `pkg.extension` / `pkg.extensions` on a `vscode.TreeItem` (not a
+`Package`) → `undefined`, so its diagnostic `pkg.extensions.map(…)` threw
+`…reading 'map'` on **every** node, on **every** tree fetch; every
+`getChildren()` result blew up and the tree never populated. The crash fired
+on the normal ungrouped path too, and was independent of notifications,
+badges, and profile state.
+
+The renderer line `5413` / `onDidChangeNotification` frame was the ext-host
+error mirrored through VS Code's shared `onUnexpectedError` pipeline into the
+renderer console — a red herring; `5413` is just the renderer logger's giant
+minified line, not the origin.
+
+#### Fix
+
+- `getTreeItem` now passes through **both** node kinds
+  (`src/views/treeViewProvider.ts:39`):
+  `element instanceof SourceGroupNode || element instanceof TreeNode ?
+element : new TreeNode(element)`.
+- The `TreeNode` constructor diagnostic was hardened to
+  `(pkg.extensions ?? [])` (`src/views/treeViewProvider.ts:122`) so it can
+  never throw on a malformed package again.
+
+#### Separate, still-valid observation: VSCodium 1.143 `badge = null` crash
+
+On VSCodium `1.143.17232`, assigning `treeView.badge = null` crashes the
+**extension host** (`isViewBadge` reads `.value` on the null badge →
+`Cannot read properties of null (reading 'value')`). This is a genuine exthost
+quirk, **distinct** from the `map` tree crash above. Code invariant (keep in
+any future change): always assign a `{ value, tooltip }` object, never
+`null`/`undefined` — enforced at `src/extension.ts:37`
+(`treeView.badge = { value: length, tooltip: length ? 'Updates Available' : '' }`),
+with the NOTE comment at `src/extension.ts:35–36`.
+
+#### How to debug this properly next time
+
+For errors attributed to our extension, the renderer DevTools frame/line is
+misleading — the true origin is in the **extension host**.
+
+1. In the renderer console, **right-click the error → Copy stack trace** (not
+   just the top frame). The ext-host frames point into `out/extension.js`; the
+   renderer frames (e.g. `workbench.desktop.main.js:5413`) are the mirrored
+   `onUnexpectedError` echo and minified-line noise.
+2. Check the **`Log (Extension Host)`** output channel — that is where the real
+   stack and our `console.error` / `console.warn` / `console.log` diagnostics
+   live.
+3. Renderer line numbers like `(5413)` are minified-bundle artifacts, not a
+   meaningful origin.
+4. For a definitive capture, hook `console.error` in the dev-host bundle to
+   re-log the thrown `Error`'s own `stack` (as done above).
+
+### 3. Follow-up fixes
+
+#### Inline-button command handlers now normalize the tree element
+
+The contributed inline-button commands (`pvmp.install` / `pvmp.update` /
+`pvmp.uninstall`) receive the tree **element** as their argument. After the
+rewrite that element is a `TreeNode`, not a `Package`, so calling
+`installExtension(pkg, …)` on it threw
+`Cannot read properties of undefined (reading 'extensionPath')`. Fix:
+
+- `TreeNode` stores the underlying `pkg` (`src/views/treeViewProvider.ts:114`,
+  assigned at `src/views/treeViewProvider.ts:127`).
+- An exported normalizer `packageOf(element)`
+  (`src/views/treeViewProvider.ts:13`) maps a `TreeNode` → its `.pkg`, passes
+  a `Package` through, and returns `undefined` for anything else (e.g. a
+  `SourceGroupNode`, or a command-palette invocation with no element).
+- The three handlers normalize + guard (`src/extension.ts:82` update,
+  `:92` install, `:108` uninstall): if there is no valid `pkg`/extension they
+  show the warning "Select an extension in the Private Marketplace view
+  first." and return. `pvmp.update` returns **before** the window reload on
+  failure (`src/extension.ts:84–87`), so a palette invocation can't trigger a
+  reload.
+
+#### Source-failure reporting
+
+Unreadable `.vsix` files are reported on **three** channels (broken `.vsix`
+files are legitimate user content — the intentional `fail*.vsix` test fixtures
+must keep being scanned, skipped, and reported; they must never be moved,
+deleted, or "fixed" to silence a warning):
+
+- a per-file line in the new `'Private Marketplace'` output channel
+  (`src/utils.ts:69`, channel created lazily at `src/utils.ts:50`);
+- a `console.warn` summary (`src/utils.ts:71`);
+- a `showWarningMessage` capped at the first 5 paths
+  (`src/utils.ts:75`, message at `src/utils.ts:81`), deliberately **not
+  awaited** so it can't keep the tree view loading until it is dismissed.
+
+#### Refresh semantics (confirmed by instrumented repro)
+
+An instrumented repro (auto-refresh every 20 s + controlled file moves +
+`PVMPREFRESH` data dumps) confirmed the refresh behavior is correct:
+
+- a `.vsix` moved **between sources** re-parents to the new source group
+  within a single refresh;
+- a `.vsix` moved **between subfolders of the same source** correctly changes
+  nothing — the tree is keyed by `source → extension`, and subfolders are not
+  nodes, so the row (and its displayed version) is unchanged.
+
+### 4. Verification
+
+No automated test suite exists (per `AGENTS.md` §6/§11), so verification was
+the quality gates plus instrumented dev-host runs:
+
+- **Quality gates:** `npm run build:check`, `npm run lint`, and
+  `npm run format:check` all pass; the bundle was rebuilt with
+  `node esbuild.js`.
+- **Dev-host runs** (VSCodium `1.143.17232`, reused profiles): **0
+  TypeErrors** after the fixes; `PVMPATTR` attribution dumps prove
+  inner-source (most-specific) attribution; `PVMPREFRESH` dumps prove the
+  refresh re-scan re-parents correctly; the scan-failure warning fires for the
+  `fail*.vsix` fixtures.
+- **Manual:** the user verified tree grouping, the version/path dim text, and
+  source-scoped install in the Extension Development Host.
+
+### Files changed
+
+Source code:
+
+- `src/utils.ts` — source-aware scan (attribution, unique-path parsing, output-channel + warning reporting); `installExtension` `target` param
+- `src/views/treeViewProvider.ts` — `SourceGroupNode` + `TreeNode` (+ `scopedExtension` / scoped `id`), `packageOf` normalizer, `getTreeItem` pass-through, source-mode grouping
+- `src/views/detailsPanel.ts` — `Source` row in the "More Info" table
+- `src/extension.ts` — `pvmp.sortSource` registration; `packageOf` normalization + guards in the install/update/uninstall handlers; badge-object invariant
+- `src/models/extension.ts` — `source` field
+- `src/models/package.ts` — `getSources()` / `hasSource()`
+- `src/constants.ts` — `cmdSortSource` / `sortSource`
+- `package.json` — `pvmp.sortSource` command + `pvmp/sort` submenu entry; `privateMarketplace.sort` enum
+
+Documentation:
+
+- `README.md` — "Group by source" sort option
+- `AGENTS.md` — source-mode tree, `pvmp.sortSource`, `source` sort value, `badge = null` exthost quirk
+- `FINDINGS_source_group_crash_1.md` — deleted (its content is integrated into this summary)
 
 Nothing was committed; `out/` and `node_modules/` remain generated/ignored.

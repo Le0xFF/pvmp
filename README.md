@@ -49,6 +49,7 @@ To configure Private Marketplace, follow these steps:
 - If the target platform isn't supported, the extension will not be displayed.
 - The published date is based on the last modified date of the extension in the directory.
 - The markdown view doesn't currently support local images.
+- Extensions can be grouped by their source directory using the "Group by source" option in the view's sort menu; an extension whose versions live in several sources is listed under each of them.
 
 ## Contributing
 
