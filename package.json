@@ -49,53 +49,64 @@
       {
         "command": "pvmp.install",
         "title": "Install Extension",
+        "category": "Private Marketplace",
         "icon": "$(cloud-download)"
       },
       {
         "command": "pvmp.uninstall",
         "title": "Uninstall Extension",
+        "category": "Private Marketplace",
         "icon": "$(trash)"
       },
       {
         "command": "pvmp.update",
         "title": "Update Extension to Latest",
+        "category": "Private Marketplace",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "pvmp.batchUpdate",
         "title": "Update All Extension to Latest",
+        "category": "Private Marketplace",
         "icon": "$(cloud-upload)"
       },
       {
         "command": "pvmp.refresh",
         "title": "Refresh Extension Sources",
+        "category": "Private Marketplace",
         "icon": "$(refresh)"
       },
       {
         "command": "pvmp.addSource",
         "title": "Add Directory Source",
+        "category": "Private Marketplace",
         "icon": "$(folder)"
       },
       {
         "command": "pvmp.openSettings",
         "title": "Open Settings",
+        "category": "Private Marketplace",
         "icon": "$(gear)"
       },
       {
         "command": "pvmp.sortNameAsc",
-        "title": "A to Z"
+        "title": "A to Z",
+        "category": "Private Marketplace"
       },
       {
         "command": "pvmp.sortNameDesc",
-        "title": "Z to A"
+        "title": "Z to A",
+        "category": "Private Marketplace"
       },
       {
         "command": "pvmp.sortRecent",
-        "title": "Recently updated"
+        "title": "Recently updated",
+        "category": "Private Marketplace"
       },
       {
         "command": "pvmp.sortSource",
-        "title": "Group by source"
+        "title": "Group by source",
+        "category": "Private Marketplace"
       }
     ],
     "viewsContainers": {
