@@ -43,6 +43,14 @@
           "dark": "#4169E1",
           "light": "#4169E1"
         }
+      },
+      {
+        "id": "privateMarketplace.failedUpdateIconColor",
+        "description": "Color for Failed Update Icon",
+        "defaults": {
+          "dark": "#D64541",
+          "light": "#D64541"
+        }
       }
     ],
     "commands": [
@@ -69,6 +77,12 @@
         "title": "Update All Extension to Latest",
         "category": "Private Marketplace",
         "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "pvmp.retryFailedUpdates",
+        "title": "Retry Failed Updates",
+        "category": "Private Marketplace",
+        "icon": "$(warning)"
       },
       {
         "command": "pvmp.refresh",
@@ -179,19 +193,6 @@
       {
         "title": "Private Marketplace",
         "properties": {
-          "privateMarketplace.failedUpdates": {
-            "type": "array",
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "description": "list of failed auto updates"
-          }
-        }
-      },
-      {
-        "title": "Private Marketplace",
-        "properties": {
           "privateMarketplace.sort": {
             "type": "string",
             "enum": [
@@ -211,6 +212,11 @@
       "view/title": [
         {
           "command": "pvmp.batchUpdate",
+          "when": "view == pvmp-extensions",
+          "group": "navigation"
+        },
+        {
+          "command": "pvmp.retryFailedUpdates",
           "when": "view == pvmp-extensions",
           "group": "navigation"
         },

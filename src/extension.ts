@@ -22,7 +22,7 @@ export function activate(context: vscode.ExtensionContext) {
   // This line of code will only be executed once when your extension is activated
   console.log('Congratulations, your extension "pvmp" is now active!');
 
-  const extensionViewProvider = new TreeViewProvider();
+  const extensionViewProvider = new TreeViewProvider(context);
 
   const treeView = vscode.window.createTreeView(CONSTANTS.treeView, {
     treeDataProvider: extensionViewProvider,
@@ -38,10 +38,7 @@ export function activate(context: vscode.ExtensionContext) {
 
     const autoUpdate = (await vscode.workspace.getConfiguration('')?.get(CONSTANTS.propAutoUpdate)) || false;
     if (autoUpdate && length) {
-      await batchUpdateExtensions(
-        pkgs.filter((x) => x.isUpdateAvailable()),
-        context
-      );
+      await batchUpdateExtensions(pkgs, context);
     }
   });
 
@@ -51,10 +48,17 @@ export function activate(context: vscode.ExtensionContext) {
     if (!length) {
       return vscode.window.showInformationMessage('No Updates Available!');
     }
-    await batchUpdateExtensions(
-      packages.filter((x) => x.isUpdateAvailable()),
-      context
-    );
+    await batchUpdateExtensions(packages, context);
+  });
+
+  vscode.commands.registerCommand(CONSTANTS.cmdRetryFailedUpdates, async () => {
+    await context.globalState.update(CONSTANTS.stateFailedUpdates, []);
+    const packages = await getPackages(getExtensionSources() || []);
+    const length = packages.filter((x) => x.isUpdateAvailable()).length;
+    if (!length) {
+      return vscode.window.showInformationMessage('No Updates Available!');
+    }
+    await batchUpdateExtensions(packages, context);
   });
 
   vscode.commands.registerCommand(CONSTANTS.cmdOpenSettings, () => {

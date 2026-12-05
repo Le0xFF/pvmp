@@ -46,7 +46,12 @@ export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode | Sour
   /** True once the in-progress scan has finished but its completion view update has not been absorbed yet. */
   private scanSettled = false;
 
-  constructor() {}
+  constructor(private readonly context: vscode.ExtensionContext) {}
+
+  /** The `id@version` keys of updates that previously failed, from the extension's global state. */
+  private failedUpdateKeys(): Set<string> {
+    return new Set(this.context.globalState.get<string[]>(CONSTANTS.stateFailedUpdates) ?? []);
+  }
 
   /**
    * Requests a view update; a no-op while a scan is running, since the in-flight scan already
@@ -62,7 +67,7 @@ export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode | Sour
       return element;
     }
 
-    return new TreeNode(element);
+    return new TreeNode(element, undefined, this.failedUpdateKeys());
   }
 
   async getChildren(element?: SourceGroupNode): Promise<TreeNode[] | SourceGroupNode[]> {
@@ -85,14 +90,14 @@ export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode | Sour
           .map(([source, pkgs]) => new SourceGroupNode(source, pkgs.length));
       }
 
-      return packages.map((pkg) => new TreeNode(pkg));
+      return packages.map((pkg) => new TreeNode(pkg, undefined, this.failedUpdateKeys()));
     }
 
     if (element instanceof SourceGroupNode) {
       return this.packages
         .filter((pkg) => pkg.hasSource(element.sourcePath))
         .sort(compareByName)
-        .map((pkg) => new TreeNode(pkg, element.sourcePath));
+        .map((pkg) => new TreeNode(pkg, element.sourcePath, this.failedUpdateKeys()));
     }
 
     return [];
@@ -177,7 +182,7 @@ export class TreeNode extends vscode.TreeItem {
   readonly pkg: Package;
   readonly scopedExtension: Extension | undefined;
 
-  constructor(pkg: Package, idScope?: string) {
+  constructor(pkg: Package, idScope?: string, failedKeys: Set<string> = new Set()) {
     const ext = pkg.extension;
     if (!ext) {
       console.error(
@@ -189,10 +194,16 @@ export class TreeNode extends vscode.TreeItem {
     super(ext?.name || pkg.id, vscode.TreeItemCollapsibleState.None);
     this.pkg = pkg;
     this.id = idScope ? `${idScope}\u0000${pkg.id}` : pkg.id;
-    this.iconPath = new vscode.ThemeIcon(
-      'extensions',
-      pkg.isUpdateAvailable() ? new vscode.ThemeColor('privateMarketplace.updateIconColor') : undefined
-    );
+    // Red when the latest update attempt failed (id@latest is in the remembered failures);
+    // blue for a plain update; no color otherwise.
+    const latest = pkg.extensions[0];
+    const failedUpdate = !!latest && failedKeys.has(`${pkg.id}@${latest.identity.version}`);
+    const iconColor = pkg.isUpdateAvailable()
+      ? failedUpdate
+        ? new vscode.ThemeColor('privateMarketplace.failedUpdateIconColor')
+        : new vscode.ThemeColor('privateMarketplace.updateIconColor')
+      : undefined;
+    this.iconPath = new vscode.ThemeIcon('extensions', iconColor);
     this.command = {
       command: CONSTANTS.cmdView,
       title: '',

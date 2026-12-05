@@ -436,18 +436,35 @@ export const installExtension = async (
 /**
  * Batch updates a list of VS Code extensions.
  *
- * @param {Package[]} pkgs - The list of packages to update.
+ * Only packages with an available update are considered. Install failures are
+ * remembered in the extension's global state (key `CONSTANTS.stateFailedUpdates`,
+ * entries shaped `id@version`) and skipped on later runs; entries for versions
+ * that no longer exist in any source are pruned automatically. Clear the list
+ * with `pvmp.retryFailedUpdates` to retry.
+ *
+ * @param {Package[]} pkgs - The full list of packages from the sources.
  * @param {vscode.ExtensionContext} ctx - The VS Code extension context.
  * @returns {Promise<void>} A promise that resolves once the batch update is complete.
  */
 export const batchUpdateExtensions = async (pkgs: Package[], ctx: vscode.ExtensionContext): Promise<void> => {
   const downloadDir = downloadDirectoryExists(ctx);
-  const failedIds = ((await vscode.workspace.getConfiguration('')?.get(CONSTANTS.propFailedUpdates)) as string[]) || [];
+  const updatable = pkgs.filter((pkg) => pkg.isUpdateAvailable());
   let updated = 0;
 
+  // Versions currently present in the sources, used to prune stale failure entries.
+  const available = new Set<string>();
   for (const pkg of pkgs) {
-    if (failedIds.includes(pkg.extension.id + pkg.extension.identity.version)) continue;
+    for (const ext of pkg.extensions) {
+      available.add(`${pkg.id}@${ext.identity.version}`);
+    }
+  }
+  const remembered = ctx.globalState.get<string[]>(CONSTANTS.stateFailedUpdates) ?? [];
+  const failedIds = remembered.filter((key) => available.has(key));
+
+  for (const pkg of updatable) {
     pkg.selectedIndex = 0; //latest version
+    const failedKey = `${pkg.id}@${pkg.extension.identity.version}`;
+    if (failedIds.includes(failedKey)) continue;
     const copiedExtensionPath = path.join(downloadDir, path.basename(pkg.extension.extensionPath));
     fs.copyFileSync(pkg.extension.extensionPath, copiedExtensionPath);
 
@@ -463,14 +480,13 @@ export const batchUpdateExtensions = async (pkgs: Package[], ctx: vscode.Extensi
       await vscode.window.showErrorMessage(
         `Failed to install ${pkg.extension.id}:v${pkg.extension.identity.version} with error ${String(err)}`
       );
-      failedIds.push(pkg.extension.id + pkg.extension.identity.version);
+      failedIds.push(failedKey);
     }
   }
 
-  if (failedIds.length)
-    await vscode.workspace
-      .getConfiguration('')
-      ?.update(CONSTANTS.propFailedUpdates, failedIds, vscode.ConfigurationTarget.Global);
+  if (failedIds.join('\n') !== remembered.join('\n')) {
+    await ctx.globalState.update(CONSTANTS.stateFailedUpdates, failedIds);
+  }
   if (updated) {
     await vscode.commands.executeCommand('workbench.action.reloadWindow');
   }
