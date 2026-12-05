@@ -9,6 +9,14 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 - Unreadable or corrupt `.vsix` files are now skipped with a warning and a
   report in the "Private Marketplace" output channel instead of breaking
   the extension view
+- Failed auto-updates are now remembered in the extension's internal state
+  (no longer the `privateMarketplace.failedUpdates` user setting), keyed as
+  `id@version`, and pruned automatically when the affected version is no
+  longer present in any source
+- Added "Retry Failed Updates" (view title menu and command palette): clears
+  the remembered failures and re-runs the batch update
+- Extensions whose latest update attempt failed are shown with a red icon in
+  the tree view (new theme color `privateMarketplace.failedUpdateIconColor`)
 - Added "Group by source" sort mode: extensions are grouped by their source
   directory, and each row shows the version that source provides
 - Added sort options to the view's title menu: A to Z, Z to A, and
