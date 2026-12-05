@@ -35,29 +35,29 @@ Upstream repository: https://github.com/oxdev03/pvmp
 
 ## 3. Repo map
 
-| Path                                                                | What it is                                                                                                                                                                                 |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `src/extension.ts`                                                  | Entry point: `activate()` registers the tree view, all commands, the webview panel serializer, and the hourly update-check interval                                                        |
-| `src/constants.ts`                                                  | `CONSTANTS` object — single source of truth for all command ids (`pvmp.*`), setting keys (`privateMarketplace.*`), view ids, webview message names, and the VS Code built-in commands used |
-| `src/utils.ts`                                                      | Core logic: source scanning, `.vsix` parsing into `Extension`/`Package` models, install/uninstall/batch-update, webview options, `${workspaceFolder}` resolution                           |
-| `src/models/extension.ts`                                           | `Extension` model + `Identity`, `Metadata`, `Assets`, `Links` classes                                                                                                                      |
-| `src/models/package.ts`                                             | `Package` model: groups versions of one extension, version sorting, update availability, selected-version handling                                                                         |
-| `src/types/XmlManifest.ts`                                          | TypeScript shape of the parsed `extension.vsixmanifest` XML (xml2js `explicitArray: false` style, `$` attribute objects)                                                                   |
-| `src/types/PackageJson.ts`                                          | Minimal type for the inner `extension/package.json` (`preview`, `engines.vscode`, `categories`)                                                                                            |
-| `src/views/treeViewProvider.ts`                                     | `TreeViewProvider` + `TreeNode` for the `pvmp-extensions` tree view (one node per `Package`)                                                                                               |
-| `src/views/detailsPanel.ts`                                         | Singleton `DetailsPanel` webview: extension details, version dropdown, install/update/uninstall buttons, README/Changelog tabs; server-side HTML generation                                |
-| `media/js/webview.js`                                               | Webview script **source** (bundled to `out/webview.js`; fully eslint-disabled); hardcodes message command strings                                                                          |
-| `media/css/main.css`                                                | Styles for the details webview (grid layout, version dropdown, tags)                                                                                                                       |
-| `media/assets/`                                                     | Extension icon + README screenshots                                                                                                                                                        |
-| `esbuild.js`                                                        | Build script: creates `out/`, copies `github-markdown.css` into `out/`, builds both bundles; modes default / `--watch` / `--production`                                                    |
-| `package.json`                                                      | Manifest: commands, menus, submenus, views, viewsWelcome, configuration, colors; npm scripts                                                                                               |
-| `tsconfig.json`, `eslint.config.js`, `.prettierrc`, `.editorconfig` | Code quality configuration                                                                                                                                                                 |
-| `.vscode/`                                                          | Editor config, F5 launch configs, default build task (`watch:esbuild`), recommended extensions                                                                                             |
-| `.vscodeignore`                                                     | What `vsce package` excludes/ships (ships `out/` bundles + `media/css` + icons; excludes `src/`, `.github`, tsconfig, node_modules)                                                        |
-| `.github/workflows/release.yaml`                                    | Release pipeline on push to `main`                                                                                                                                                         |
-| `IMPLEMENTATION_SUMMARY_1.md`                                       | Rolling implementation summaries (numbered suffix). #1: resilient `.vsix` source scanning — xml2js array normalization, per-file error isolation, skip notification                        |
-| `out/`                                                              | **Generated, gitignored.** Never edit or commit it.                                                                                                                                        |
-| `node_modules/`                                                     | Generated, gitignored.                                                                                                                                                                     |
+| Path                                                                | What it is                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/extension.ts`                                                  | Entry point: `activate()` registers the tree view, all commands, the webview panel serializer, and the hourly update-check interval                                                                                                                                                                                            |
+| `src/constants.ts`                                                  | `CONSTANTS` object — single source of truth for all command ids (`pvmp.*`), setting keys (`privateMarketplace.*`), view ids, webview message names, and the VS Code built-in commands used                                                                                                                                     |
+| `src/utils.ts`                                                      | Core logic: source scanning with per-file source attribution, `.vsix` parsing into `Extension`/`Package` models, scan-failure reporting (output channel + warning), install/uninstall/batch-update, webview options, `${workspaceFolder}` resolution                                                                           |
+| `src/models/extension.ts`                                           | `Extension` model + `Identity`, `Metadata`, `Assets`, `Links` classes                                                                                                                                                                                                                                                          |
+| `src/models/package.ts`                                             | `Package` model: groups versions of one extension, version sorting, update availability, selected-version handling                                                                                                                                                                                                             |
+| `src/types/XmlManifest.ts`                                          | TypeScript shape of the parsed `extension.vsixmanifest` XML (xml2js `explicitArray: false` style, `$` attribute objects)                                                                                                                                                                                                       |
+| `src/types/PackageJson.ts`                                          | Minimal type for the inner `extension/package.json` (`preview`, `engines.vscode`, `categories`)                                                                                                                                                                                                                                |
+| `src/views/treeViewProvider.ts`                                     | `TreeViewProvider` + `SourceGroupNode` + `TreeNode` (+ `packageOf` normalizer) for the `pvmp-extensions` tree view: flat (one node per `Package`) in the default modes, grouped by source directory in `source` mode                                                                                                           |
+| `src/views/detailsPanel.ts`                                         | Singleton `DetailsPanel` webview: extension details, version dropdown, install/update/uninstall buttons, README/Changelog tabs; server-side HTML generation                                                                                                                                                                    |
+| `media/js/webview.js`                                               | Webview script **source** (bundled to `out/webview.js`; fully eslint-disabled); hardcodes message command strings                                                                                                                                                                                                              |
+| `media/css/main.css`                                                | Styles for the details webview (grid layout, version dropdown, tags)                                                                                                                                                                                                                                                           |
+| `media/assets/`                                                     | Extension icon + README screenshots                                                                                                                                                                                                                                                                                            |
+| `esbuild.js`                                                        | Build script: creates `out/`, copies `github-markdown.css` into `out/`, builds both bundles; modes default / `--watch` / `--production`                                                                                                                                                                                        |
+| `package.json`                                                      | Manifest: commands, menus, submenus, views, viewsWelcome, configuration, colors; npm scripts                                                                                                                                                                                                                                   |
+| `tsconfig.json`, `eslint.config.js`, `.prettierrc`, `.editorconfig` | Code quality configuration                                                                                                                                                                                                                                                                                                     |
+| `.vscode/`                                                          | Editor config, F5 launch configs, default build task (`watch:esbuild`), recommended extensions                                                                                                                                                                                                                                 |
+| `.vscodeignore`                                                     | What `vsce package` excludes/ships (ships `out/` bundles + `media/css` + icons; excludes `src/`, `.github`, tsconfig, node_modules)                                                                                                                                                                                            |
+| `.github/workflows/release.yaml`                                    | Release pipeline on push to `main`                                                                                                                                                                                                                                                                                             |
+| `IMPLEMENTATION_SUMMARY_1.md`                                       | Rolling implementation log (single file, numbered chapters). Chapter #1: resilient `.vsix` source scanning (xml2js array normalization, per-file error isolation, skip notification); chapter #2: group extensions by source (source attribution, tree crash root-cause/fix, inline-button + source-scoped-install follow-ups) |
+| `out/`                                                              | **Generated, gitignored.** Never edit or commit it.                                                                                                                                                                                                                                                                            |
+| `node_modules/`                                                     | Generated, gitignored.                                                                                                                                                                                                                                                                                                         |
 
 ## 4. Architecture
 
@@ -110,15 +110,25 @@ publisher.toLowerCase() + '.' + id.toLowerCase()`, language (default
    **string** comparison. `isUpdateAvailable()` compares the installed version
    (read from `vscode.extensions.getExtension(publisher.id).packageJSON.version`)
    against available versions, also with string comparison.
-5. **Display.** `TreeViewProvider` is a flat tree: one `TreeNode` per
-   `Package` (label = selected extension name). The node icon uses the theme
+5. **Display.** `TreeViewProvider` is flat in the default sort modes: one
+   `TreeNode` per `Package` (label = selected extension name). In sort mode
+   `source` it is two-level: one `SourceGroupNode` per configured source
+   directory (label = directory basename, dim `description` = full source
+   path, `tooltip` = path + extension count, folder icon, expanded by
+   default), with the packages that have a `.vsix` in that source as
+   children — a package present in several sources appears under each. A
+   `TreeNode` under a source group shows the version that source provides as
+   dim text (combined with the update status, e.g. "v1.2.3 · Update
+   Available"); its `id` is scoped `source\u0000pkgid` so the same package
+   under two sources is distinct. In flat modes the node `description` is
+   "Update Available" / "Up-to-Date" / empty. The node icon uses the theme
    color `privateMarketplace.updateIconColor` when an update is available;
-   `description` is "Update Available" / "Up-to-Date" / empty; `tooltip` is
-   the extension description; `contextValue` is `install` | `update` |
-   `uninstall`, which the `view/item/context` menu entries match to show the
-   inline install/uninstall/update buttons. Clicking a node runs `pvmp.view`
-   (details panel). Every `getData()` also applies the `privateMarketplace.sort`
-   ordering (default A to Z, or Z to A / recently updated) and fires
+   `tooltip` is the extension description; `contextValue` is `install` |
+   `update` | `uninstall`, which the `view/item/context` menu entries match to
+   show the inline install/uninstall/update buttons. Clicking a node runs
+   `pvmp.view` (details panel). Every `getData()` also applies the
+   `privateMarketplace.sort` ordering (default A to Z, or Z to A / recently
+   updated / grouped by source) and fires
    the internal `pvmp.updateBadge` command, which sets the tree-view badge (count
    of updatable packages) and triggers a batch auto-update when
    `privateMarketplace.autoUpdate` is on.
@@ -154,20 +164,21 @@ publisher.toLowerCase() + '.' + id.toLowerCase()`, language (default
 
 ### 4.4 Commands
 
-| Command             | Declared in `package.json`                   | Where        | Behavior                                                                                   |
-| ------------------- | -------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------ |
-| `pvmp.install`      | yes (inline button, `viewItem == install`)   | extension.ts | Installs the selected version of a package                                                 |
-| `pvmp.uninstall`    | yes (inline button, `viewItem == uninstall`) | extension.ts | Uninstalls by `publisher.id` identifier, reloads window                                    |
-| `pvmp.update`       | yes (inline button, `viewItem == update`)    | extension.ts | Installs selected version + `workbench.action.reloadWindow`                                |
-| `pvmp.batchUpdate`  | yes (view/title menu)                        | extension.ts | Updates all packages with an available update (skips `failedUpdates`)                      |
-| `pvmp.refresh`      | yes (view/title menu)                        | extension.ts | Fires the tree view refresh                                                                |
-| `pvmp.sortNameAsc`  | yes (view/title submenu `pvmp/sort`)         | extension.ts | Sets `privateMarketplace.sort` to `nameAsc` (A to Z), refreshes the tree view              |
-| `pvmp.sortNameDesc` | yes (view/title submenu `pvmp/sort`)         | extension.ts | Sets `privateMarketplace.sort` to `nameDesc` (Z to A), refreshes the tree view             |
-| `pvmp.sortRecent`   | yes (view/title submenu `pvmp/sort`)         | extension.ts | Sets `privateMarketplace.sort` to `recent` (newest `.vsix` first), refreshes the tree view |
-| `pvmp.addSource`    | yes (view/title menu + welcome view)         | extension.ts | Folder picker (multi-select), appends to `privateMarketplace.Source` (global, deduped)     |
-| `pvmp.openSettings` | yes (view/title menu)                        | extension.ts | Opens settings filtered to `@ext:oxdev03.pvmp`                                             |
-| `pvmp.view`         | no (internal)                                | extension.ts | Opens/updates the details panel for a package                                              |
-| `pvmp.updateBadge`  | no (internal)                                | extension.ts | Sets tree badge; runs auto-update if enabled                                               |
+| Command             | Declared in `package.json`                   | Where        | Behavior                                                                                        |
+| ------------------- | -------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------------- |
+| `pvmp.install`      | yes (inline button, `viewItem == install`)   | extension.ts | Installs the selected version of a package                                                      |
+| `pvmp.uninstall`    | yes (inline button, `viewItem == uninstall`) | extension.ts | Uninstalls by `publisher.id` identifier, reloads window                                         |
+| `pvmp.update`       | yes (inline button, `viewItem == update`)    | extension.ts | Installs selected version + `workbench.action.reloadWindow`                                     |
+| `pvmp.batchUpdate`  | yes (view/title menu)                        | extension.ts | Updates all packages with an available update (skips `failedUpdates`)                           |
+| `pvmp.refresh`      | yes (view/title menu)                        | extension.ts | Fires the tree view refresh                                                                     |
+| `pvmp.sortNameAsc`  | yes (view/title submenu `pvmp/sort`)         | extension.ts | Sets `privateMarketplace.sort` to `nameAsc` (A to Z), refreshes the tree view                   |
+| `pvmp.sortNameDesc` | yes (view/title submenu `pvmp/sort`)         | extension.ts | Sets `privateMarketplace.sort` to `nameDesc` (Z to A), refreshes the tree view                  |
+| `pvmp.sortRecent`   | yes (view/title submenu `pvmp/sort`)         | extension.ts | Sets `privateMarketplace.sort` to `recent` (newest `.vsix` first), refreshes the tree view      |
+| `pvmp.sortSource`   | yes (view/title submenu `pvmp/sort`)         | extension.ts | Sets `privateMarketplace.sort` to `source` (group by source directory), refreshes the tree view |
+| `pvmp.addSource`    | yes (view/title menu + welcome view)         | extension.ts | Folder picker (multi-select), appends to `privateMarketplace.Source` (global, deduped)          |
+| `pvmp.openSettings` | yes (view/title menu)                        | extension.ts | Opens settings filtered to `@ext:oxdev03.pvmp`                                                  |
+| `pvmp.view`         | no (internal)                                | extension.ts | Opens/updates the details panel for a package                                                   |
+| `pvmp.updateBadge`  | no (internal)                                | extension.ts | Sets tree badge; runs auto-update if enabled                                                    |
 
 VS Code built-ins invoked: `workbench.extensions.installExtension` (with a
 file URI), `workbench.extensions.uninstallExtension` (with the extension
@@ -182,8 +193,10 @@ lists in sync in `package.json` `contributes`.
   `<globalStorageUri>/temp/` and installed via
   `workbench.extensions.installExtension` with a `vscode.Uri.file(...)` of the
   copy; the copy is deleted on success; info/error message boxes are shown.
-  On success, `pkg.installedVersion` is updated and the tree view + details
-  panel are refreshed.
+  In source-group mode the installed version is the one **that source
+  provides** (the row's scoped extension); otherwise it is the package's
+  selected version. On success, `pkg.installedVersion` is updated and the tree
+  view + details panel are refreshed.
 - **Update / batch / uninstall** finish with `workbench.action.reloadWindow`
   so the extension host picks up the change.
 - **Uninstall** uses `workbench.extensions.uninstallExtension` with
@@ -197,13 +210,13 @@ lists in sync in `package.json` `contributes`.
 
 ### 4.6 Configuration and contributions
 
-| Setting                            | Type       | Default            | Purpose                                                   |
-| ---------------------------------- | ---------- | ------------------ | --------------------------------------------------------- |
-| `privateMarketplace.Source`        | `string[]` | `[]`               | Directory sources (may contain `${workspaceFolder}`)      |
-| `privateMarketplace.autoUpdate`    | `boolean`  | off (undefined)    | Auto batch-update on refresh                              |
-| `privateMarketplace.checkUpdate`   | `boolean`  | off (undefined)    | Hourly tree refresh for new updates                       |
-| `privateMarketplace.failedUpdates` | `string[]` | `[]`               | Auto-managed list of failed auto-update `id+version` keys |
-| `privateMarketplace.sort`          | `string`   | `nameAsc` (A to Z) | Tree view sort order: `nameAsc` \| `nameDesc` \| `recent` |
+| Setting                            | Type       | Default            | Purpose                                                               |
+| ---------------------------------- | ---------- | ------------------ | --------------------------------------------------------------------- |
+| `privateMarketplace.Source`        | `string[]` | `[]`               | Directory sources (may contain `${workspaceFolder}`)                  |
+| `privateMarketplace.autoUpdate`    | `boolean`  | off (undefined)    | Auto batch-update on refresh                                          |
+| `privateMarketplace.checkUpdate`   | `boolean`  | off (undefined)    | Hourly tree refresh for new updates                                   |
+| `privateMarketplace.failedUpdates` | `string[]` | `[]`               | Auto-managed list of failed auto-update `id+version` keys             |
+| `privateMarketplace.sort`          | `string`   | `nameAsc` (A to Z) | Tree view sort order: `nameAsc` \| `nameDesc` \| `recent` \| `source` |
 
 Settings are read with an **empty configuration section**
 (`vscode.workspace.getConfiguration('')`) and written to
@@ -211,7 +224,7 @@ Settings are read with an **empty configuration section**
 `privateMarketplace.updateIconColor` (default `#4169E1`), activity-bar
 container `pvmp-activitybar`, view `pvmp-extensions` (collapsed by default),
 a `viewsWelcome` entry for the empty view, and a `pvmp/sort` title-bar
-submenu (icon button that opens a small popup of the three `pvmp.sort*`
+submenu (icon button that opens a small popup of the four `pvmp.sort*`
 commands). Note: contributed menu items have no checked state, so the popup
 cannot mark the currently active sort. **Every `view/title` entry (commands
 and submenus alike) must carry `"group": "navigation"`** — entries without
@@ -343,6 +356,11 @@ behavior.
   `media/js/webview.js` — keep them in sync with `CONSTANTS.msg*`.
 - **Directory read errors during scans are only `console.log`ged** and
   silently skipped.
+- **VSCodium 1.143 exthost crashes on `treeView.badge = null`**: assigning
+  `null`/`undefined` to a tree view's badge crashes the extension host on
+  VSCodium `1.143` builds (`isViewBadge` reads `.value` without a null guard).
+  Always assign a `{ value, tooltip }` object — the code does so at
+  `src/extension.ts:37` (NOTE comment at `src/extension.ts:35–36`).
 
 ## 10. VS Code API notes for contributors
 
@@ -390,10 +408,11 @@ vscode.Uri.file(path))`; the code copies the file to
 
 - Commands: `pvmp.install`, `pvmp.uninstall`, `pvmp.update`,
   `pvmp.batchUpdate`, `pvmp.refresh`, `pvmp.addSource`, `pvmp.openSettings`,
-  `pvmp.sortNameAsc`, `pvmp.sortNameDesc`, `pvmp.sortRecent`
-  (public); `pvmp.view`, `pvmp.updateBadge` (internal).
+  `pvmp.sortNameAsc`, `pvmp.sortNameDesc`, `pvmp.sortRecent`,
+  `pvmp.sortSource` (public); `pvmp.view`, `pvmp.updateBadge` (internal).
 - Settings: `privateMarketplace.Source`, `.autoUpdate`, `.checkUpdate`,
-  `.failedUpdates`, `.sort` (global/user target).
+  `.failedUpdates`, `.sort` (`nameAsc` | `nameDesc` | `recent` | `source`;
+  global/user target).
 - Views: container `pvmp-activitybar`, view `pvmp-extensions`, details panel
   `pvmp-extension-details`; context values `install` | `update` | `uninstall`.
 - Theme color: `privateMarketplace.updateIconColor`.
