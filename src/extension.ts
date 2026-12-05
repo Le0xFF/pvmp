@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 
-import { CONSTANTS } from './constants';
+import { CONSTANTS, checkUpdatePeriodMs } from './constants';
 import { Package } from './models/package';
 import {
   batchUpdateExtensions,
@@ -159,33 +159,49 @@ export function activate(context: vscode.ExtensionContext) {
     });
   }
 
+  // The longest supported period (1w = 604800000 ms) is below Node's 2^31-1 ms
+  // timer-delay limit, which clamps larger delays to 1 ms; any longer period
+  // added in the future would need to be scheduled in chunks of that size.
   let updateCheckerId: undefined | NodeJS.Timeout = undefined;
+  let checkUpdateGeneration = 0;
+
+  const stopCheckUpdate = () => {
+    if (updateCheckerId) clearTimeout(updateCheckerId);
+    updateCheckerId = undefined;
+  };
 
   context.subscriptions.push({
     dispose() {
-      if (updateCheckerId) clearInterval(updateCheckerId);
+      stopCheckUpdate();
     },
   });
 
-  startCheckUpdateInterval().then((started) =>
-    started ? console.log(`Started Check Update Interval`) : console.log(`Update Checker is deactivated`)
-  );
+  startCheckUpdateInterval();
 
-  async function startCheckUpdateInterval(): Promise<boolean> {
-    const checkUpdate = (await vscode.workspace.getConfiguration('')?.get(CONSTANTS.propCheckUpdate)) || false;
-    if (!checkUpdate && updateCheckerId) clearInterval(updateCheckerId);
-    else if (!updateCheckerId && checkUpdate) {
-      updateCheckerId = setInterval(
-        () => {
-          console.log('Checking for Updates');
-          extensionViewProvider.refresh();
-        },
-        1000 * 60 * 60
-      );
+  async function startCheckUpdateInterval() {
+    const generation = ++checkUpdateGeneration;
 
-      return true;
+    const raw = await vscode.workspace.getConfiguration('')?.get(CONSTANTS.propCheckUpdate);
+    if (generation !== checkUpdateGeneration) return;
+
+    const value = raw === true ? CONSTANTS.checkUpdate1h : typeof raw === 'string' ? raw : CONSTANTS.checkUpdateOff;
+    const period = checkUpdatePeriodMs[value] ?? 0;
+
+    stopCheckUpdate();
+
+    if (period <= 0) {
+      console.log('Update Checker is deactivated');
+      return;
     }
-    return false;
+
+    console.log(`Started Check Update Interval: ${value}`);
+
+    const check = () => {
+      console.log('Checking for Updates');
+      extensionViewProvider.refresh();
+      updateCheckerId = setTimeout(check, period);
+    };
+    updateCheckerId = setTimeout(check, period);
   }
 
   vscode.workspace.onDidChangeConfiguration(async (e) => {

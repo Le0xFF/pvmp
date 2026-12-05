@@ -4,6 +4,12 @@ export const CONSTANTS = {
   cmdAddSource: 'pvmp.addSource',
   propSource: 'privateMarketplace.Source',
   propCheckUpdate: 'privateMarketplace.checkUpdate',
+  checkUpdateOff: 'off',
+  checkUpdate1h: '1h',
+  checkUpdate6h: '6h',
+  checkUpdate12h: '12h',
+  checkUpdate24h: '24h',
+  checkUpdate1w: '1w',
   propAutoUpdate: 'privateMarketplace.autoUpdate',
   stateFailedUpdates: 'failedUpdates',
   cmdRetryFailedUpdates: 'pvmp.retryFailedUpdates',
@@ -30,4 +36,13 @@ export const CONSTANTS = {
   sortSource: 'source',
   treeView: 'pvmp-extensions',
   extensionDetailsView: 'pvmp-extension-details',
+};
+
+export const checkUpdatePeriodMs: Record<string, number> = {
+  [CONSTANTS.checkUpdateOff]: 0,
+  [CONSTANTS.checkUpdate1h]: 3600000,
+  [CONSTANTS.checkUpdate6h]: 21600000,
+  [CONSTANTS.checkUpdate12h]: 43200000,
+  [CONSTANTS.checkUpdate24h]: 86400000,
+  [CONSTANTS.checkUpdate1w]: 604800000,
 };

@@ -184,9 +184,26 @@
         "title": "Private Marketplace",
         "properties": {
           "privateMarketplace.checkUpdate": {
-            "type": "boolean",
+            "type": "string",
+            "enum": [
+              "off",
+              "1h",
+              "6h",
+              "12h",
+              "24h",
+              "1w"
+            ],
+            "markdownEnumDescriptions": [
+              "Disabled",
+              "Check every 1 hour",
+              "Check every 6 hours",
+              "Check every 12 hours",
+              "Check every 24 hours",
+              "Check every 1 week"
+            ],
+            "default": "off",
             "order": 1,
-            "description": "Check for new Updates every 1h"
+            "description": "How often to check the configured sources for new updates."
           }
         }
       },
