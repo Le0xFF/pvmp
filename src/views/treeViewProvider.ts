@@ -21,17 +21,39 @@ const compareByName = (a: Package, b: Package): number =>
 const compareByRecent = (a: Package, b: Package): number =>
   (b.extension?.metadata.publishedAt.getTime() ?? 0) - (a.extension?.metadata.publishedAt.getTime() ?? 0);
 
+/**
+ * Data provider for the Private Marketplace tree view.
+ *
+ * The view populates progressively while a catalog scan is running: every batch of packages read
+ * during the scan is sorted, stored, and rendered as it arrives, and the previously displayed
+ * list is kept visible until the first batch of a new scan arrives (the list is intentionally not
+ * cleared when a new scan starts). The `pvmp.updateBadge` command (tree badge + optional
+ * auto-update) is fired exactly once per scan, on completion. `refresh()` is a no-op while a
+ * scan is running, because the in-flight scan already reflects the current disk state.
+ */
 export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode | SourceGroupNode> {
   private _onDidChangeTreeData: vscode.EventEmitter<TreeNode | SourceGroupNode | undefined | void> =
     new vscode.EventEmitter<TreeNode | SourceGroupNode | undefined | void>();
   readonly onDidChangeTreeData: vscode.Event<TreeNode | SourceGroupNode | undefined | void> =
     this._onDidChangeTreeData.event;
 
+  /** Latest batch (partial or final) from the current scan; intentionally not cleared when a new scan starts. */
   private packages: Package[] = [];
+
+  /** True while a catalog scan is in progress (and until its completion view update has been absorbed). */
+  private scanRunning = false;
+
+  /** True once the in-progress scan has finished but its completion view update has not been absorbed yet. */
+  private scanSettled = false;
 
   constructor() {}
 
+  /**
+   * Requests a view update; a no-op while a scan is running, since the in-flight scan already
+   * reflects the current disk state and updates the view as its batches arrive.
+   */
   refresh(): void {
+    if (this.scanRunning) return;
     this._onDidChangeTreeData.fire(undefined);
   }
 
@@ -76,22 +98,63 @@ export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode | Sour
     return [];
   }
 
+  /**
+   * Returns the view's current package list (the latest partial batch while a scan is in flight,
+   * the final list otherwise). A call that finds no scan in flight starts a new scan — the same
+   * rescan-on-fetch semantics as before, now cheap thanks to the scan cache — which populates the
+   * view progressively via `onScanBatch` and fires `pvmp.updateBadge` exactly once, on completion.
+   */
+  // eslint-disable-next-line @typescript-eslint/require-await -- async to keep the Promise-returning shape
   async getData(): Promise<Package[]> {
-    const packages = await getPackages(getExtensionSources() || []);
-    vscode.commands.executeCommand(CONSTANTS.cmdUpdateBadge, packages);
-
-    const sortMode = (await vscode.workspace.getConfiguration('')?.get(CONSTANTS.propSort)) ?? CONSTANTS.sortNameAsc;
-    if (sortMode === CONSTANTS.sortNameDesc) {
-      packages.sort((a, b) => compareByName(b, a));
-    } else if (sortMode === CONSTANTS.sortRecent) {
-      packages.sort(compareByRecent);
-    } else {
-      packages.sort(compareByName);
+    if (!this.scanRunning) {
+      this.scanRunning = true;
+      void getPackages(getExtensionSources() || [], (partial) => this.onScanBatch(partial)).then(
+        (final) => {
+          this.scanSettled = true;
+          void vscode.commands.executeCommand(CONSTANTS.cmdUpdateBadge, final);
+        },
+        (error: unknown) => {
+          console.error('pvmp: catalog scan failed', error);
+          this.scanRunning = false;
+          this.scanSettled = false;
+        }
+      );
+    } else if (this.scanSettled) {
+      // This fetch is the follow-up view update caused by the final scan batch: absorb it and re-arm
+      // for the next scan instead of starting a redundant rescan of the just-scanned sources.
+      this.scanRunning = false;
+      this.scanSettled = false;
     }
 
-    this.packages = packages;
+    return this.packages;
+  }
 
-    return packages;
+  /**
+   * Handles one batch of packages from the in-progress scan (a partial snapshot, or the final one
+   * on completion): sorts it according to the current sort mode, stores it as the view's current
+   * list, and updates the tree view so each batch renders progressively. Fires the tree-data
+   * event directly because `refresh()` is a no-op while a scan is running.
+   */
+  private onScanBatch(packages: Package[]): void {
+    const sortMode = vscode.workspace.getConfiguration('')?.get<string>(CONSTANTS.propSort) ?? CONSTANTS.sortNameAsc;
+    this.packages = this.sortPackages(packages, sortMode);
+    this._onDidChangeTreeData.fire(undefined);
+  }
+
+  /**
+   * Returns a copy of the given packages sorted according to the given sort mode
+   * (`nameDesc`, `recent`, or by name ascending by default).
+   */
+  private sortPackages(packages: Package[], sortMode: string): Package[] {
+    const sorted = [...packages];
+    if (sortMode === CONSTANTS.sortNameDesc) {
+      sorted.sort((a, b) => compareByName(b, a));
+    } else if (sortMode === CONSTANTS.sortRecent) {
+      sorted.sort(compareByRecent);
+    } else {
+      sorted.sort(compareByName);
+    }
+    return sorted;
   }
 }
 

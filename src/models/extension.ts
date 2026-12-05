@@ -113,19 +113,39 @@ export class Metadata {
  */
 export class Assets {
   /**
-   * The path to the image asset for the extension.
+   * The image asset of the extension, as a base64 data URL (populated on demand via `ensureAssets`).
    */
   image: string = '';
 
   /**
-   * The path to the readme file for the extension.
+   * The readme content of the extension (populated on demand via `ensureAssets`).
    */
   readme: string = '';
 
   /**
-   * The path to the changelog file for the extension.
+   * The changelog content of the extension (populated on demand via `ensureAssets`).
    */
   changelog: string = '';
+
+  /**
+   * The path of the readme file inside the `.vsix` archive.
+   */
+  readmePath: string = '';
+
+  /**
+   * The path of the changelog file inside the `.vsix` archive.
+   */
+  changelogPath: string = '';
+
+  /**
+   * The path of the image asset inside the `.vsix` archive.
+   */
+  imagePath: string = '';
+
+  /**
+   * Indicates whether the asset contents have been extracted from the `.vsix` file.
+   */
+  loaded: boolean = false;
 }
 
 /**

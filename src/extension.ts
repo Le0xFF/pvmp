@@ -74,9 +74,9 @@ export function activate(context: vscode.ExtensionContext) {
   registerSortCommand(CONSTANTS.cmdSortRecent, CONSTANTS.sortRecent);
   registerSortCommand(CONSTANTS.cmdSortSource, CONSTANTS.sortSource);
 
-  vscode.commands.registerCommand(CONSTANTS.cmdView, (pkg: Package) => {
+  vscode.commands.registerCommand(CONSTANTS.cmdView, async (pkg: Package) => {
     DetailsPanel.show(pkg, context.extensionUri);
-    DetailsPanel.currentPanel?.update(pkg);
+    await DetailsPanel.currentPanel?.update(pkg);
   });
 
   vscode.commands.registerCommand(CONSTANTS.cmdUpdate, async (element: Package | TreeNode | undefined) => {
@@ -100,7 +100,7 @@ export function activate(context: vscode.ExtensionContext) {
     if (installedVersion) {
       pkg.installedVersion = installedVersion;
 
-      DetailsPanel.currentPanel?.update(pkg);
+      await DetailsPanel.currentPanel?.update(pkg);
       extensionViewProvider.refresh();
     }
   });
@@ -115,7 +115,7 @@ export function activate(context: vscode.ExtensionContext) {
     if (uninstalled) {
       pkg.installedVersion = '';
 
-      DetailsPanel.currentPanel?.update(pkg);
+      await DetailsPanel.currentPanel?.update(pkg);
       extensionViewProvider.refresh();
       vscode.commands.executeCommand('workbench.action.reloadWindow');
     }

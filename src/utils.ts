@@ -15,21 +15,25 @@ import { PackageJson } from './types/PackageJson';
  * @param dir - The directory to start searching for extensions.
  * @param depth - The depth of recursion.
  * @param extensionPaths - Array to store found extension paths.
- * @returns An array of extension paths.
+ * @returns A promise resolving to an array of extension paths.
  */
-const getExtensionPathsRecursively = (dir: string, depth: number, extensionPaths: string[] = []): string[] => {
+const getExtensionPathsRecursively = async (
+  dir: string,
+  depth: number,
+  extensionPaths: string[] = []
+): Promise<string[]> => {
   if (depth <= 0) {
     return extensionPaths;
   }
 
   try {
-    const contents = fs.readdirSync(dir, { withFileTypes: true });
+    const contents = await fs.promises.readdir(dir, { withFileTypes: true });
 
     for (const content of contents) {
       const fullPath = path.join(dir, content.name);
 
       if (content.isDirectory()) {
-        extensionPaths = getExtensionPathsRecursively(fullPath, depth - 1, extensionPaths);
+        await getExtensionPathsRecursively(fullPath, depth - 1, extensionPaths);
       } else if (content.name.endsWith('.vsix')) {
         extensionPaths.push(fullPath);
       }
@@ -43,6 +47,9 @@ const getExtensionPathsRecursively = (dir: string, depth: number, extensionPaths
 
 let logChannel: vscode.OutputChannel | undefined;
 
+/** In-memory cache of parsed extensions, keyed by absolute .vsix path (see JSDoc on getExtensions). */
+const extensionCache = new Map<string, { mtimeMs: number; size: number; extension: Extension }>();
+
 /**
  * Lazily creates and returns the 'Private Marketplace' output channel.
  * @returns The output channel used for reporting scan failures.
@@ -54,14 +61,43 @@ const getLogChannel = (): vscode.OutputChannel => {
 
 /**
  * Gets the list of packages (collections of extensions) in a directory.
+ * The scan only reads each file's manifest and package.json (plus the asset paths);
+ * README/CHANGELOG/icon content is extracted on demand via `ensureAssets`.
  * Files that could not be read (e.g. corrupt or invalid .vsix files) are skipped,
  * and each failure is reported via a warning message and the 'Private Marketplace' output channel (and console).
- * @param dir - The directory to search for extensions.
+ * @param dirs - The directories to search for extensions.
+ * @param onBatchPackages - Optional callback invoked with the cumulative list of packages as the
+ * scan progresses (a partial snapshot per extension batch, and the full list on completion;
+ * an empty list for an empty scan), enabling progressive consumers.
  * @returns A promise resolving to an array of packages.
  */
-export const getPackages = async (dirs: string[]): Promise<Package[]> => {
-  const packages: Package[] = [];
-  const scan = await getExtensions(dirs);
+export const getPackages = async (
+  dirs: string[],
+  onBatchPackages?: (packages: Package[]) => void
+): Promise<Package[]> => {
+  const groupPackages = (extensions: Extension[]): Package[] => {
+    const packages: Package[] = [];
+
+    for (const extension of extensions) {
+      let packageIndex = packages.findIndex((x) => x.id === extension.id);
+      if (packageIndex === -1) {
+        const pkg = new Package();
+        pkg.id = extension.id;
+        pkg.installedVersion = getExtensionInstalledVersion(extension.metadata.identifier);
+        packages.push(pkg);
+        packageIndex = packages.length - 1;
+      }
+
+      packages[packageIndex].addExtension(extension);
+    }
+
+    return packages;
+  };
+
+  const scan = await getExtensions(
+    dirs,
+    onBatchPackages ? (extensions) => onBatchPackages(groupPackages(extensions)) : undefined
+  );
 
   if (scan.failures.length) {
     const channel = getLogChannel();
@@ -85,18 +121,7 @@ export const getPackages = async (dirs: string[]): Promise<Package[]> => {
 
   if (!scan.extensions.length) return [];
 
-  for (const extension of scan.extensions) {
-    let packageIndex = packages.findIndex((x) => x.id === extension.id);
-    if (packageIndex === -1) {
-      const pkg = new Package();
-      pkg.id = extension.id;
-      pkg.installedVersion = getExtensionInstalledVersion(extension.metadata.identifier);
-      packages.push(pkg);
-      packageIndex = packages.length - 1;
-    }
-
-    packages[packageIndex].addExtension(extension);
-  }
+  const packages = groupPackages(scan.extensions);
 
   packages.map((x) => x.sort());
 
@@ -158,10 +183,25 @@ const longestMatchingSource = (file: string, dirs: string[]): string | undefined
  * all found file paths is parsed once each, and each returned extension's `source` property is the
  * most specific (longest) configured source directory the file lies inside, so a nested source
  * shadows an enclosing one (files not under any nested source keep the outer source).
- * @param dir - The directories to search for extensions.
+ * Only the manifest and package.json (plus the asset paths) are read during the scan;
+ * README/CHANGELOG/icon content is extracted on demand via `ensureAssets`.
+ * Parsed extensions are kept in a per-session, in-memory cache keyed by absolute file path; an
+ * entry is reused only if both the file's mtime and size match the cached entry, on which case the
+ * extension's `source` and `metadata.publishedAt` are re-derived from a fresh `fs.promises.stat`.
+ * Files that fail to parse are never cached, and cache entries are pruned when their file no
+ * longer appears in the discovered sources. A one-line summary of the scan is appended to the
+ * 'Private Marketplace' output channel.
+ * @param dirs - The directories to search for extensions.
+ * @param onBatch - Optional callback invoked with the cumulative list of extensions as the scan
+ * progresses (after every 10 newly read extensions, and once more unconditionally with the full
+ * list on completion; an empty list for an empty scan), enabling progressive consumers.
  * @returns A promise resolving to the readable extensions and the files that could not be read.
  */
-const getExtensions = async (dirs: string[]): Promise<{ extensions: Extension[]; failures: ExtensionFailure[] }> => {
+const getExtensions = async (
+  dirs: string[],
+  onBatch?: (extensions: Extension[]) => void
+): Promise<{ extensions: Extension[]; failures: ExtensionFailure[] }> => {
+  const startedAt = Date.now();
   const extensions: Extension[] = [];
   const failures: ExtensionFailure[] = [];
   const parser = new xml2js.Parser({ explicitArray: false });
@@ -169,7 +209,8 @@ const getExtensions = async (dirs: string[]): Promise<{ extensions: Extension[];
   const discoveredBy = new Map<string, string>();
   const extensionPaths: string[] = [];
   for (const source of dirs) {
-    for (const extensionPath of getExtensionPathsRecursively(source, 3)) {
+    const found = await getExtensionPathsRecursively(source, 3);
+    for (const extensionPath of found) {
       if (!discoveredBy.has(extensionPath)) {
         discoveredBy.set(extensionPath, source);
         extensionPaths.push(extensionPath);
@@ -177,76 +218,149 @@ const getExtensions = async (dirs: string[]): Promise<{ extensions: Extension[];
     }
   }
 
+  // Drop cache entries for files that no longer appear in the discovered sources.
+  for (const key of extensionCache.keys()) if (!discoveredBy.has(key)) extensionCache.delete(key);
+
+  let cacheHits = 0;
+  let parsedFiles = 0;
+  let sinceLastBatch = 0;
+
   for (const extensionPath of extensionPaths) {
     // Attribute each file to the most specific source that contains it; fall back to the source
     // whose scan discovered the file (should not happen for paths above).
     const source = longestMatchingSource(extensionPath, dirs) ?? discoveredBy.get(extensionPath) ?? '';
     try {
-      const zip = new AdmZip(extensionPath);
-      const extManifest = (await parser.parseStringPromise(zip.readAsText('extension.vsixmanifest'))) as Manifest;
-      const npmManifest = JSON.parse(zip.readAsText('extension/package.json')) as PackageJson;
-      const extension = new Extension();
+      const stat = await fs.promises.stat(extensionPath);
+      const cached = extensionCache.get(extensionPath);
+      if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+        // File is unchanged since the last parse: reuse the cached extension and re-derive the
+        // per-scan fields from the fresh stat.
+        cacheHits += 1;
+        const extension = cached.extension;
+        extension.source = source;
+        extension.metadata.publishedAt = stat.ctime;
+        extensions.push(extension);
+        sinceLastBatch += 1;
+        if (sinceLastBatch >= 10) {
+          sinceLastBatch = 0;
+          onBatch?.(extensions.slice());
+        }
+      } else {
+        const zip = new AdmZip(await fs.promises.readFile(extensionPath));
+        const extManifest = (await parser.parseStringPromise(zip.readAsText('extension.vsixmanifest'))) as Manifest;
+        const npmManifest = JSON.parse(zip.readAsText('extension/package.json')) as PackageJson;
+        const extension = new Extension();
 
-      const PackageManifest = extManifest?.PackageManifest;
-      if (!PackageManifest) continue;
+        const PackageManifest = extManifest?.PackageManifest;
+        if (!PackageManifest) continue;
 
-      extension.identity.target = PackageManifest.Metadata?.Identity?.$?.TargetPlatform || 'any';
-      if (!isCompatibleTarget(extension.identity.target)) continue;
+        extension.identity.target = PackageManifest.Metadata?.Identity?.$?.TargetPlatform || 'any';
+        if (!isCompatibleTarget(extension.identity.target)) continue;
 
-      /* BASE */
-      extension.name = PackageManifest.Metadata?.DisplayName;
-      extension.id = PackageManifest.Metadata?.Identity?.$?.Id;
-      extension.extensionPath = extensionPath;
-      extension.source = source;
+        /* BASE */
+        extension.name = PackageManifest.Metadata?.DisplayName;
+        extension.id = PackageManifest.Metadata?.Identity?.$?.Id;
+        extension.extensionPath = extensionPath;
+        extension.source = source;
 
-      const propertiesArray = toArray(PackageManifest.Metadata?.Properties?.Property);
+        const propertiesArray = toArray(PackageManifest.Metadata?.Properties?.Property);
 
-      /* IDENTIFY */
-      extension.identity.version = PackageManifest.Metadata?.Identity?.$?.Version;
-      extension.identity.preRelease = !!propertiesArray.find(
-        (prop) => prop?.$?.Id === 'Microsoft.VisualStudio.Code.PreRelease'
-      );
-      extension.identity.preview = npmManifest?.preview;
-      extension.identity.engine = npmManifest?.engines?.vscode || '*';
+        /* IDENTIFY */
+        extension.identity.version = PackageManifest.Metadata?.Identity?.$?.Version;
+        extension.identity.preRelease = !!propertiesArray.find(
+          (prop) => prop?.$?.Id === 'Microsoft.VisualStudio.Code.PreRelease'
+        );
+        extension.identity.preview = npmManifest?.preview;
+        extension.identity.engine = npmManifest?.engines?.vscode || '*';
 
-      /* METADATA */
-      extension.metadata.description = PackageManifest.Metadata?.Description?._;
-      extension.metadata.publisher = PackageManifest.Metadata?.Identity?.$?.Publisher;
-      extension.metadata.publishedAt = fs.statSync(extensionPath).ctime;
-      extension.metadata.identifier = `${extension.metadata.publisher.toLowerCase()}.${extension.id.toLowerCase()}`;
-      extension.metadata.language = PackageManifest.Metadata?.Identity?.$?.Language || 'en-US';
-      extension.metadata.categories = npmManifest.categories || [];
+        /* METADATA */
+        extension.metadata.description = PackageManifest.Metadata?.Description?._;
+        extension.metadata.publisher = PackageManifest.Metadata?.Identity?.$?.Publisher;
+        extension.metadata.publishedAt = stat.ctime;
+        extension.metadata.identifier = `${extension.metadata.publisher.toLowerCase()}.${extension.id.toLowerCase()}`;
+        extension.metadata.language = PackageManifest.Metadata?.Identity?.$?.Language || 'en-US';
+        extension.metadata.categories = npmManifest.categories || [];
 
-      /* ASSETS */
-      const assetsArray = toArray(PackageManifest.Assets?.Asset);
-      const readmePath = assetsArray.find(
-        (asset) => asset?.$?.Type === 'Microsoft.VisualStudio.Services.Content.Details'
-      )?.$?.Path;
-      const changelogPath = assetsArray.find(
-        (asset) => asset?.$?.Type === 'Microsoft.VisualStudio.Services.Content.Changelog'
-      )?.$?.Path;
-      const imagePath = PackageManifest.Metadata?.Icon;
+        /* ASSETS */
+        const assetsArray = toArray(PackageManifest.Assets?.Asset);
+        const readmePath = assetsArray.find(
+          (asset) => asset?.$?.Type === 'Microsoft.VisualStudio.Services.Content.Details'
+        )?.$?.Path;
+        const changelogPath = assetsArray.find(
+          (asset) => asset?.$?.Type === 'Microsoft.VisualStudio.Services.Content.Changelog'
+        )?.$?.Path;
+        const imagePath = PackageManifest.Metadata?.Icon;
 
-      extension.assets.readme = readmePath ? zip.readAsText(readmePath) : '';
-      extension.assets.changelog = changelogPath ? zip.readAsText(changelogPath) : '';
-      extension.assets.image = imagePath
-        ? `data:image/png;base64,${Buffer.from(zip.readFile(imagePath) as Buffer).toString('base64')}`
-        : '';
+        // Store only the asset paths; the contents are extracted on demand via `ensureAssets`.
+        extension.assets.readmePath = readmePath ?? '';
+        extension.assets.changelogPath = changelogPath ?? '';
+        extension.assets.imagePath = imagePath ?? '';
 
-      /* LINKS */
-      extension.links.getStarted = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Getstarted'))?.$?.Value || '';
-      extension.links.learn = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Learn'))?.$?.Value || '';
-      extension.links.repository = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Repository'))?.$?.Value || '';
-      extension.links.support = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Support'))?.$?.Value || '';
+        /* LINKS */
+        extension.links.getStarted =
+          propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Getstarted'))?.$?.Value || '';
+        extension.links.learn = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Learn'))?.$?.Value || '';
+        extension.links.repository =
+          propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Repository'))?.$?.Value || '';
+        extension.links.support = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Support'))?.$?.Value || '';
 
-      extensions.push(extension);
+        extensions.push(extension);
+        sinceLastBatch += 1;
+        if (sinceLastBatch >= 10) {
+          sinceLastBatch = 0;
+          onBatch?.(extensions.slice());
+        }
+        parsedFiles += 1;
+        extensionCache.set(extensionPath, { mtimeMs: stat.mtimeMs, size: stat.size, extension });
+      }
     } catch (err: unknown) {
       console.error(`Failed to read extension ${extensionPath}`, err);
       failures.push({ path: extensionPath, error: err instanceof Error ? err.message : String(err) });
     }
+    // Yield the event loop once per file so a large scan cannot freeze the extension host / UI.
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
 
+  onBatch?.(extensions.slice());
+
+  getLogChannel().appendLine(
+    `Scan complete: ${extensionPaths.length} file(s), ${cacheHits} cache hit(s), ${parsedFiles} parsed, ${failures.length} failed, ${Date.now() - startedAt} ms`
+  );
+
   return { extensions, failures };
+};
+
+/**
+ * Extracts the README, changelog, and icon contents of an extension from its `.vsix` file
+ * (the scan in `getExtensions` only records the asset paths).
+ * Idempotent: once an extension's assets are loaded, further calls are a no-op.
+ * If loading fails, the error is logged and the asset contents are left empty; `loaded` is
+ * intentionally not set so a later call can re-attempt.
+ * @param extension - The extension whose asset contents should be extracted.
+ * @returns A promise resolving once the assets are loaded (or were already loaded).
+ */
+export const ensureAssets = async (extension: Extension): Promise<void> => {
+  if (extension.assets.loaded) return;
+
+  const { readmePath, changelogPath, imagePath } = extension.assets;
+  if (!readmePath && !changelogPath && !imagePath) {
+    extension.assets.loaded = true;
+    return;
+  }
+
+  try {
+    const buffer = await fs.promises.readFile(extension.extensionPath);
+    const zip = new AdmZip(buffer);
+
+    extension.assets.readme = readmePath ? zip.readAsText(readmePath) : '';
+    extension.assets.changelog = changelogPath ? zip.readAsText(changelogPath) : '';
+    const imageData = imagePath ? zip.readFile(imagePath) : undefined;
+    extension.assets.image = imageData instanceof Buffer ? `data:image/png;base64,${imageData.toString('base64')}` : '';
+
+    extension.assets.loaded = true;
+  } catch (err) {
+    console.error(`Failed to load assets for extension ${extension.id}`, err);
+  }
 };
 
 /**

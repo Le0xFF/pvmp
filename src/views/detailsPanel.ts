@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 
 import { CONSTANTS } from '../constants';
 import { Package } from '../models/package';
-import { getWebviewOptions } from '../utils';
+import { ensureAssets, getWebviewOptions } from '../utils';
 
 type WebViewMessage = {
   command: string;
@@ -75,11 +75,11 @@ export class DetailsPanel {
         return;
       }
       DetailsPanel.currentPkg.selectedIndex = newIndex;
-      this.update(DetailsPanel.currentPkg);
+      void this.update(DetailsPanel.currentPkg);
     }
   }
 
-  public update(pkg: Package) {
+  public async update(pkg: Package): Promise<void> {
     DetailsPanel.currentPkg = pkg;
     if (!pkg.extension) {
       console.error(
@@ -90,6 +90,7 @@ export class DetailsPanel {
       return;
     }
     this._panel.title = pkg.extension.name;
+    await ensureAssets(pkg.extension);
     this._panel.webview.html = this._getHtmlForWebView(this._panel.webview, pkg);
   }
 
