@@ -414,3 +414,201 @@ Documentation:
 - `FINDINGS_source_group_crash_1.md` — deleted (its content is integrated into this summary)
 
 Nothing was committed; `out/` and `node_modules/` remain generated/ignored.
+
+## Implementation #3 — fast, non-blocking, progressive catalog scan
+
+Date: 2026-12-05
+Related plan: `.kilo/plans/1796479552645-fast-catalog-scan-plan.md`
+
+### Problem
+
+Every tree refetch (window start, the refresh button, sort toggles,
+add-source, install/uninstall, the hourly `checkUpdate` interval, and even
+VS Code-internal workbench re-queries on reload/re-render/focus) re-ran the
+full catalog scan, and the scan was both slow and blocking: on hosts with a
+large catalog on a slow disk or a network share, the view took a long time
+to populate and the UI froze for the entire duration of the scan.
+
+### Root cause
+
+Three compounding layers in the scan path (`getPackages` → `getExtensions`):
+
+1. **No caching — a full rescan on every refetch.** Every refetch re-read
+   and re-parsed _every_ `.vsix` in every source, even when nothing had
+   changed since the previous scan.
+2. **Synchronous, whole-zip I/O on the extension host main thread.**
+   Recursive `readdirSync`, `new AdmZip(path)` (whole-file read),
+   `zip.readAsText(...)` for the manifest, `package.json`, README and
+   CHANGELOG, `readFile` for the icon, plus `fs.statSync` — all synchronous
+   on the exthost main thread. The single `await parser.parseStringPromise`
+   in between only yielded a microtask, so the event loop (and the UI) was
+   frozen for the duration of the scan.
+3. **Heavy per-file cost for data only one consumer uses.** The README /
+   CHANGELOG / icon of _every_ package were decompressed on _every_ scan,
+   although only the details panel reads them, for one package at a time.
+
+Net effect: fast on fast disks with small catalogs, painful on slow disks
+and network shares with large ones — and a UI freeze on top of the wait.
+
+### What was changed
+
+#### 1. Lazy asset extraction (`src/models/extension.ts`, `src/utils.ts`, `src/views/detailsPanel.ts`, `src/extension.ts`)
+
+- `Assets` (`src/models/extension.ts:114–149`) gained `readmePath` /
+  `changelogPath` / `imagePath` (the in-archive paths, recorded during the
+  scan) plus a `loaded` flag; `image` / `readme` / `changelog` are
+  documented as populated on demand via `ensureAssets` and stay `''` after
+  a scan.
+- `getExtensions` (`src/utils.ts:284–297`) now stores only the asset paths;
+  it no longer touches the README/CHANGELOG/icon contents.
+- New exported `ensureAssets(extension)` (`src/utils.ts:342`): a no-op once
+  `assets.loaded` is set; otherwise reads the `.vsix` with
+  `fs.promises.readFile` + `new AdmZip(buffer)`, extracts the README /
+  CHANGELOG text and the icon (base64 `data:image/png` URL, as before) and
+  sets `loaded = true`. On failure it logs the error and leaves the asset
+  contents empty — `loaded` is intentionally _not_ set, so a later call
+  re-attempts.
+- `DetailsPanel.update` (`src/views/detailsPanel.ts:82–95`) now awaits
+  `ensureAssets(pkg.extension)` (`src/views/detailsPanel.ts:93`) before
+  regenerating the webview HTML; the `cmdView` / `cmdInstall` /
+  `cmdUninstall` handlers (`src/extension.ts:79`, `:103`, `:118`) now
+  `await` the now-async update.
+
+#### 2. In-memory scan cache (`src/utils.ts`)
+
+- Module-level `extensionCache` (`src/utils.ts:51`): a per-session `Map`
+  from absolute `.vsix` path to `{ mtimeMs, size, extension }`. It lives
+  only in the exthost heap and is **deliberately not persisted to disk**:
+  the `.vsix` files are the local source of truth, and a disk cache would
+  add invalidation complexity and a tamperable persisted state.
+- An entry is reused only if _both_ `mtimeMs` and `size` of a fresh
+  `fs.promises.stat` match (`src/utils.ts:235`); on a hit the cached
+  `Extension` is reused and the per-scan fields are re-derived from the
+  fresh stat: `source` (`src/utils.ts:240`) and
+  `metadata.publishedAt` = file ctime (`src/utils.ts:241`).
+- On a miss the file is parsed (now cheaply, see above) and the entry is
+  stored (`src/utils.ts:314`). **Failures are never cached**
+  (`src/utils.ts:316–318`), and entries whose file no longer appears in
+  the discovered sources are pruned at the start of each scan
+  (`src/utils.ts:222`).
+- Every scan appends a one-line summary to the 'Private Marketplace' output
+  channel: `Scan complete: N file(s), X cache hit(s), Y parsed, Z failed,
+T ms` (`src/utils.ts:326–328`).
+
+#### 3. Non-blocking async I/O (`src/utils.ts`)
+
+- `getExtensionPathsRecursively` is now async on `fs.promises.readdir`
+  (`src/utils.ts:20–46`), with the same depth-3 cap and the same
+  swallow-and-`console.log` behavior on unreadable directories.
+- Per file: `fs.promises.stat` + `fs.promises.readFile` of the whole file
+  into a Buffer, then `new AdmZip(buffer)` (`src/utils.ts:249`) — adm-zip
+  accepts a Buffer.
+- One `setImmediate` event-loop yield per file (`src/utils.ts:321`) so a
+  large scan can no longer freeze the extension host / UI.
+
+#### 4. Progressive tree display (`src/views/treeViewProvider.ts`, `src/utils.ts`)
+
+- `getExtensions(dirs, onBatch?)` invokes `onBatch` with the _cumulative_
+  extension list after every 10 newly accepted extensions (cache hit or new
+  parse) and once more unconditionally at completion (`src/utils.ts:244–247`,
+  `:308–312`, `:324`); `getPackages(dirs, onBatchPackages?)` wraps it with
+  the `groupPackages` helper (`src/utils.ts:78–95`) so progressive
+  consumers get cumulative `Package[]` snapshots. Scan-failure reporting
+  (warning + output channel) still happens exactly once, at completion
+  (`src/utils.ts:102–120`).
+- `TreeViewProvider.getData` (`src/views/treeViewProvider.ts:108–130`) now
+  runs the scan as a **background job**: a fetch with no scan in flight
+  starts the job and returns the currently displayed list immediately; on
+  completion it fires `pvmp.updateBadge` **exactly once**
+  (`src/views/treeViewProvider.ts:114`) — so the tree badge count and the
+  optional auto-update can no longer act on a partial catalog.
+- `onScanBatch` (`src/views/treeViewProvider.ts:138–142`) sorts each
+  snapshot by the current sort mode, stores it as the view's list, and
+  fires the tree-data event directly (since `refresh()` is a no-op while a
+  scan is running) — the tree renders each batch as it arrives.
+- The previously displayed list is kept until the first batch of a new
+  scan arrives (`src/views/treeViewProvider.ts:40–41`): no "No Extensions
+  Found!" welcome-view flash on refresh.
+- `refresh()` is a no-op while a scan is in flight
+  (`src/views/treeViewProvider.ts:55–58`) — the in-flight scan already
+  reflects the current disk state.
+- The `scanSettled` flag (`src/views/treeViewProvider.ts:47`) absorbs the
+  follow-up view-update fetch caused by the completion batch: instead of
+  starting a redundant rescan of the just-scanned sources it just resets
+  the flags (`src/views/treeViewProvider.ts:122–127`).
+- `pvmp.batchUpdate` (`src/extension.ts:48–58`) calls `getPackages` without
+  a callback: **unchanged** — full scan, await completion.
+
+### Behavior after the change
+
+- The tree populates progressively (batches of ~10 packages) on every scan;
+  refreshes during a scan are no-ops; the previously shown list stays
+  visible until the first batch arrives.
+- The first scan after a window start parses everything; every subsequent
+  scan in the session (refresh, sort toggle, hourly check, workbench
+  re-query) is served from the cache and completes near-instantly when
+  nothing changed. A replaced/changed `.vsix` (new mtime or size) is
+  re-parsed; deleted files are pruned from the cache.
+- The scan no longer freezes the UI; the details panel is the only place
+  where a package's README/CHANGELOG/icon are read, and only for the one
+  open package, when the panel opens/updates.
+- The tree badge and the auto-update fire once, after the scan completes.
+
+### Accepted limitations
+
+- **Per-file DEFLATE decompression still runs on the main thread**, in
+  small chunks (no `worker_threads`, no per-file parallelism).
+- **No on-disk cache**: the cache lives in the exthost heap and is lost on
+  window reload (by design — the `.vsix` files are the source of truth).
+- A `.vsix` replaced while keeping **both** mtime and size would be served
+  stale (such a replacement is indistinguishable to any mtime-based check).
+- While a new scan is running, the tree shows the previous (stale) list
+  until the first batch arrives.
+- Auto-update is deferred to scan completion (intended: it must see the
+  complete catalog).
+- If asset extraction fails when a panel opens (e.g. the file was removed
+  in between), the panel shows empty README/CHANGELOG/icon for that
+  package; the error is logged and the next open re-attempts.
+
+### Verification performed
+
+No automated test suite exists (per `AGENTS.md` §6/§11), so verification
+was the quality gates plus dev-host runs:
+
+- **Quality gates:** `npm run build:check`, `npm run lint`, and
+  `npm run format:check` all pass.
+- **Dev-host runs** (F5 "Run Extension") against a source directory with
+  sample `.vsix` files:
+  - initial scan: the 'Private Marketplace' output channel shows
+    `Scan complete: N file(s), 0 cache hit(s), N parsed, 0 failed, T ms`
+    and the tree fills in progressively; the UI stays responsive during
+    the scan;
+  - immediate repeat refresh: the summary line shows all cache hits and
+    completes near-instantly;
+  - touch/replace one `.vsix` → exactly that file is re-parsed, the rest
+    hit the cache; delete one → its entry is pruned and the next summary
+    is consistent;
+  - opening the details panel loads the package's icon / README /
+    CHANGELOG on open (a package without a readme asset shows an empty tab,
+    no crash);
+  - the tree badge and auto-update fire once, on completion; a `refresh`
+    during a running scan does not start a second scan; `pvmp.batchUpdate`
+    behaves as before.
+
+### Files changed
+
+Source code:
+
+- `src/utils.ts` — cheap parse (asset paths only) + `ensureAssets`; in-memory `extensionCache` (mtime+size invalidation, per-scan pruning, failures never cached); async `fs.promises` scan I/O with a per-file event-loop yield; `onBatch` / `onBatchPackages` callbacks; per-scan summary line in the output channel
+- `src/views/treeViewProvider.ts` — background scan job in `getData` (`scanRunning` / `scanSettled`), `onScanBatch` progressive rendering, `refresh()` no-op while a scan is in flight, `pvmp.updateBadge` fired once per scan on completion
+- `src/views/detailsPanel.ts` — `update()` awaits `ensureAssets` before regenerating the webview
+- `src/models/extension.ts` — `Assets` path fields (`readmePath` / `changelogPath` / `imagePath`) + `loaded` flag
+- `src/extension.ts` — `cmdView` / `cmdInstall` / `cmdUninstall` now `await` the now-async details-panel update
+
+Documentation:
+
+- `IMPLEMENTATION_SUMMARY_1.md` — this chapter
+- `README.md` — untouched (it makes no claim about scan speed or up-front
+  data reads; its statements remain true under the new behavior)
+
+Nothing was committed; `out/` and `node_modules/` remain generated/ignored.
