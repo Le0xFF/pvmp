@@ -50,7 +50,7 @@ Upstream repository: https://github.com/oxdev03/pvmp
 | `media/css/main.css`                                                | Styles for the details webview (grid layout, version dropdown, tags)                                                                                                                       |
 | `media/assets/`                                                     | Extension icon + README screenshots                                                                                                                                                        |
 | `esbuild.js`                                                        | Build script: creates `out/`, copies `github-markdown.css` into `out/`, builds both bundles; modes default / `--watch` / `--production`                                                    |
-| `package.json`                                                      | Manifest: commands, menus, views, viewsWelcome, configuration, colors; npm scripts                                                                                                         |
+| `package.json`                                                      | Manifest: commands, menus, submenus, views, viewsWelcome, configuration, colors; npm scripts                                                                                               |
 | `tsconfig.json`, `eslint.config.js`, `.prettierrc`, `.editorconfig` | Code quality configuration                                                                                                                                                                 |
 | `.vscode/`                                                          | Editor config, F5 launch configs, default build task (`watch:esbuild`), recommended extensions                                                                                             |
 | `.vscodeignore`                                                     | What `vsce package` excludes/ships (ships `out/` bundles + `media/css` + icons; excludes `src/`, `.github`, tsconfig, node_modules)                                                        |
@@ -117,9 +117,11 @@ publisher.toLowerCase() + '.' + id.toLowerCase()`, language (default
    the extension description; `contextValue` is `install` | `update` |
    `uninstall`, which the `view/item/context` menu entries match to show the
    inline install/uninstall/update buttons. Clicking a node runs `pvmp.view`
-   (details panel). Every `getData()` also fires the internal `pvmp.updateBadge`
-   command, which sets the tree-view badge (count of updatable packages) and
-   triggers a batch auto-update when `privateMarketplace.autoUpdate` is on.
+   (details panel). Every `getData()` also applies the `privateMarketplace.sort`
+   ordering (default A to Z, or Z to A / recently updated) and fires
+   the internal `pvmp.updateBadge` command, which sets the tree-view badge (count
+   of updatable packages) and triggers a batch auto-update when
+   `privateMarketplace.autoUpdate` is on.
 
 ### 4.3 Details webview panel
 
@@ -152,17 +154,20 @@ publisher.toLowerCase() + '.' + id.toLowerCase()`, language (default
 
 ### 4.4 Commands
 
-| Command             | Declared in `package.json`                   | Where        | Behavior                                                                               |
-| ------------------- | -------------------------------------------- | ------------ | -------------------------------------------------------------------------------------- |
-| `pvmp.install`      | yes (inline button, `viewItem == install`)   | extension.ts | Installs the selected version of a package                                             |
-| `pvmp.uninstall`    | yes (inline button, `viewItem == uninstall`) | extension.ts | Uninstalls by `publisher.id` identifier, reloads window                                |
-| `pvmp.update`       | yes (inline button, `viewItem == update`)    | extension.ts | Installs selected version + `workbench.action.reloadWindow`                            |
-| `pvmp.batchUpdate`  | yes (view/title menu)                        | extension.ts | Updates all packages with an available update (skips `failedUpdates`)                  |
-| `pvmp.refresh`      | yes (view/title menu)                        | extension.ts | Fires the tree view refresh                                                            |
-| `pvmp.addSource`    | yes (view/title menu + welcome view)         | extension.ts | Folder picker (multi-select), appends to `privateMarketplace.Source` (global, deduped) |
-| `pvmp.openSettings` | yes (view/title menu)                        | extension.ts | Opens settings filtered to `@ext:oxdev03.pvmp`                                         |
-| `pvmp.view`         | no (internal)                                | extension.ts | Opens/updates the details panel for a package                                          |
-| `pvmp.updateBadge`  | no (internal)                                | extension.ts | Sets tree badge; runs auto-update if enabled                                           |
+| Command             | Declared in `package.json`                   | Where        | Behavior                                                                                   |
+| ------------------- | -------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------ |
+| `pvmp.install`      | yes (inline button, `viewItem == install`)   | extension.ts | Installs the selected version of a package                                                 |
+| `pvmp.uninstall`    | yes (inline button, `viewItem == uninstall`) | extension.ts | Uninstalls by `publisher.id` identifier, reloads window                                    |
+| `pvmp.update`       | yes (inline button, `viewItem == update`)    | extension.ts | Installs selected version + `workbench.action.reloadWindow`                                |
+| `pvmp.batchUpdate`  | yes (view/title menu)                        | extension.ts | Updates all packages with an available update (skips `failedUpdates`)                      |
+| `pvmp.refresh`      | yes (view/title menu)                        | extension.ts | Fires the tree view refresh                                                                |
+| `pvmp.sortNameAsc`  | yes (view/title submenu `pvmp/sort`)         | extension.ts | Sets `privateMarketplace.sort` to `nameAsc` (A to Z), refreshes the tree view              |
+| `pvmp.sortNameDesc` | yes (view/title submenu `pvmp/sort`)         | extension.ts | Sets `privateMarketplace.sort` to `nameDesc` (Z to A), refreshes the tree view             |
+| `pvmp.sortRecent`   | yes (view/title submenu `pvmp/sort`)         | extension.ts | Sets `privateMarketplace.sort` to `recent` (newest `.vsix` first), refreshes the tree view |
+| `pvmp.addSource`    | yes (view/title menu + welcome view)         | extension.ts | Folder picker (multi-select), appends to `privateMarketplace.Source` (global, deduped)     |
+| `pvmp.openSettings` | yes (view/title menu)                        | extension.ts | Opens settings filtered to `@ext:oxdev03.pvmp`                                             |
+| `pvmp.view`         | no (internal)                                | extension.ts | Opens/updates the details panel for a package                                              |
+| `pvmp.updateBadge`  | no (internal)                                | extension.ts | Sets tree badge; runs auto-update if enabled                                               |
 
 VS Code built-ins invoked: `workbench.extensions.installExtension` (with a
 file URI), `workbench.extensions.uninstallExtension` (with the extension
@@ -192,19 +197,31 @@ lists in sync in `package.json` `contributes`.
 
 ### 4.6 Configuration and contributions
 
-| Setting                            | Type       | Default         | Purpose                                                   |
-| ---------------------------------- | ---------- | --------------- | --------------------------------------------------------- |
-| `privateMarketplace.Source`        | `string[]` | `[]`            | Directory sources (may contain `${workspaceFolder}`)      |
-| `privateMarketplace.autoUpdate`    | `boolean`  | off (undefined) | Auto batch-update on refresh                              |
-| `privateMarketplace.checkUpdate`   | `boolean`  | off (undefined) | Hourly tree refresh for new updates                       |
-| `privateMarketplace.failedUpdates` | `string[]` | `[]`            | Auto-managed list of failed auto-update `id+version` keys |
+| Setting                            | Type       | Default            | Purpose                                                   |
+| ---------------------------------- | ---------- | ------------------ | --------------------------------------------------------- |
+| `privateMarketplace.Source`        | `string[]` | `[]`               | Directory sources (may contain `${workspaceFolder}`)      |
+| `privateMarketplace.autoUpdate`    | `boolean`  | off (undefined)    | Auto batch-update on refresh                              |
+| `privateMarketplace.checkUpdate`   | `boolean`  | off (undefined)    | Hourly tree refresh for new updates                       |
+| `privateMarketplace.failedUpdates` | `string[]` | `[]`               | Auto-managed list of failed auto-update `id+version` keys |
+| `privateMarketplace.sort`          | `string`   | `nameAsc` (A to Z) | Tree view sort order: `nameAsc` \| `nameDesc` \| `recent` |
 
 Settings are read with an **empty configuration section**
 (`vscode.workspace.getConfiguration('')`) and written to
 `ConfigurationTarget.Global` (user settings). Other contributions: color
 `privateMarketplace.updateIconColor` (default `#4169E1`), activity-bar
 container `pvmp-activitybar`, view `pvmp-extensions` (collapsed by default),
-and a `viewsWelcome` entry for the empty view.
+a `viewsWelcome` entry for the empty view, and a `pvmp/sort` title-bar
+submenu (icon button that opens a small popup of the three `pvmp.sort*`
+commands). Note: contributed menu items have no checked state, so the popup
+cannot mark the currently active sort. **Every `view/title` entry (commands
+and submenus alike) must carry `"group": "navigation"`** — entries without
+it are treated as secondary actions and hidden inside the trailing "…"
+button, which turns a one-click title button into a two-step
+"…" → label → options flow.
+Also note: recent VS Code/VSCodium builds removed the `sort`,
+`sort-ascending`, and `sort-descending` codicons (the `pvmp/sort` button
+therefore uses `$(list-ordered)`) — check a codicon name against the
+installed build before using it in `contributes`.
 
 ## 5. Build system
 
@@ -372,10 +389,11 @@ vscode.Uri.file(path))`; the code copies the file to
 ## 12. Quick reference
 
 - Commands: `pvmp.install`, `pvmp.uninstall`, `pvmp.update`,
-  `pvmp.batchUpdate`, `pvmp.refresh`, `pvmp.addSource`, `pvmp.openSettings`
+  `pvmp.batchUpdate`, `pvmp.refresh`, `pvmp.addSource`, `pvmp.openSettings`,
+  `pvmp.sortNameAsc`, `pvmp.sortNameDesc`, `pvmp.sortRecent`
   (public); `pvmp.view`, `pvmp.updateBadge` (internal).
 - Settings: `privateMarketplace.Source`, `.autoUpdate`, `.checkUpdate`,
-  `.failedUpdates` (global/user target).
+  `.failedUpdates`, `.sort` (global/user target).
 - Views: container `pvmp-activitybar`, view `pvmp-extensions`, details panel
   `pvmp-extension-details`; context values `install` | `update` | `uninstall`.
 - Theme color: `privateMarketplace.updateIconColor`.
