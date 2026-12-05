@@ -14,3 +14,7 @@ node_modules
 media/assets/overview_labeled.png
 media/assets/overview.png
 js/webview.js
+
+AGENTS.md
+IMPLEMENTATION_SUMMARY_*.md
+.kilo/**
