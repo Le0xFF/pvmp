@@ -43,15 +43,31 @@ const getExtensionPathsRecursively = (dir: string, depth: number, extensionPaths
 
 /**
  * Gets the list of packages (collections of extensions) in a directory.
+ * Files that could not be read (e.g. corrupt or invalid .vsix files) are skipped,
+ * and a warning message listing them is shown to the user.
  * @param dir - The directory to search for extensions.
  * @returns A promise resolving to an array of packages.
  */
 export const getPackages = async (dirs: string[]): Promise<Package[]> => {
   const packages: Package[] = [];
-  const extensions = await getExtensions(dirs);
-  if (!extensions?.length) return [];
+  const scan = await getExtensions(dirs);
 
-  for (const extension of extensions) {
+  if (scan.failures.length) {
+    const listed = scan.failures
+      .slice(0, 5)
+      .map((f) => f.path)
+      .join(', ');
+    const extra = scan.failures.length > 5 ? ` (and ${scan.failures.length - 5} more)` : '';
+    // Not awaited on purpose: the message only resolves when dismissed, and awaiting it
+    // here (in the tree view data path) would keep the view loading until the user closes it.
+    vscode.window.showWarningMessage(
+      `Private Marketplace: ${scan.failures.length} extension file(s) could not be read and were skipped: ${listed}${extra}`
+    );
+  }
+
+  if (!scan.extensions.length) return [];
+
+  for (const extension of scan.extensions) {
     let packageIndex = packages.findIndex((x) => x.id === extension.id);
     if (packageIndex === -1) {
       const pkg = new Package();
@@ -70,75 +86,105 @@ export const getPackages = async (dirs: string[]): Promise<Package[]> => {
 };
 
 /**
+ * Normalizes a value parsed by xml2js (with `explicitArray: false`) into an array.
+ * With that option, a repeated element that appears exactly once is returned as a plain
+ * object, while multiple occurrences are returned as an array.
+ * @param value - The parsed element value (object, array, or undefined).
+ * @returns The value wrapped in an array, or an empty array.
+ */
+const toArray = <T>(value: T | T[] | undefined): T[] => {
+  if (!value) return [];
+  return Array.isArray(value) ? value : [value];
+};
+
+/**
+ * An extension file that could not be read during a scan.
+ */
+interface ExtensionFailure {
+  /** The path of the .vsix file that could not be read. */
+  path: string;
+
+  /** The reason the file could not be read. */
+  error: string;
+}
+
+/**
  * Gets the list of extensions in a directory.
  * @param dir - The directory to search for extensions.
- * @returns A promise resolving to an array of extensions.
+ * @returns A promise resolving to the readable extensions and the files that could not be read.
  */
-const getExtensions = async (dirs: string[]): Promise<Extension[]> => {
+const getExtensions = async (dirs: string[]): Promise<{ extensions: Extension[]; failures: ExtensionFailure[] }> => {
   const extensionPaths = dirs.map((dir) => getExtensionPathsRecursively(dir, 3)).flat();
   const extensions: Extension[] = [];
+  const failures: ExtensionFailure[] = [];
   const parser = new xml2js.Parser({ explicitArray: false });
 
   for (const extensionPath of extensionPaths) {
-    const zip = new AdmZip(extensionPath);
-    const extManifest = (await parser.parseStringPromise(zip.readAsText('extension.vsixmanifest'))) as Manifest;
-    const npmManifest = JSON.parse(zip.readAsText('extension/package.json')) as PackageJson;
-    const extension = new Extension();
+    try {
+      const zip = new AdmZip(extensionPath);
+      const extManifest = (await parser.parseStringPromise(zip.readAsText('extension.vsixmanifest'))) as Manifest;
+      const npmManifest = JSON.parse(zip.readAsText('extension/package.json')) as PackageJson;
+      const extension = new Extension();
 
-    const PackageManifest = extManifest?.PackageManifest;
-    if (!PackageManifest) continue;
+      const PackageManifest = extManifest?.PackageManifest;
+      if (!PackageManifest) continue;
 
-    extension.identity.target = PackageManifest.Metadata?.Identity?.$?.TargetPlatform || 'any';
-    if (!isCompatibleTarget(extension.identity.target)) continue;
+      extension.identity.target = PackageManifest.Metadata?.Identity?.$?.TargetPlatform || 'any';
+      if (!isCompatibleTarget(extension.identity.target)) continue;
 
-    /* BASE */
-    extension.name = PackageManifest.Metadata?.DisplayName;
-    extension.id = PackageManifest.Metadata?.Identity?.$?.Id;
-    extension.extensionPath = extensionPath;
+      /* BASE */
+      extension.name = PackageManifest.Metadata?.DisplayName;
+      extension.id = PackageManifest.Metadata?.Identity?.$?.Id;
+      extension.extensionPath = extensionPath;
 
-    const propertiesArray = PackageManifest.Metadata?.Properties?.Property || [];
+      const propertiesArray = toArray(PackageManifest.Metadata?.Properties?.Property);
 
-    /* IDENTIFY */
-    extension.identity.version = PackageManifest.Metadata?.Identity?.$?.Version;
-    extension.identity.preRelease = !!propertiesArray.find(
-      (prop) => prop?.$?.Id === 'Microsoft.VisualStudio.Code.PreRelease'
-    );
-    extension.identity.preview = npmManifest?.preview;
-    extension.identity.engine = npmManifest?.engines?.vscode || '*';
+      /* IDENTIFY */
+      extension.identity.version = PackageManifest.Metadata?.Identity?.$?.Version;
+      extension.identity.preRelease = !!propertiesArray.find(
+        (prop) => prop?.$?.Id === 'Microsoft.VisualStudio.Code.PreRelease'
+      );
+      extension.identity.preview = npmManifest?.preview;
+      extension.identity.engine = npmManifest?.engines?.vscode || '*';
 
-    /* METADATA */
-    extension.metadata.description = PackageManifest.Metadata?.Description?._;
-    extension.metadata.publisher = PackageManifest.Metadata?.Identity?.$?.Publisher;
-    extension.metadata.publishedAt = fs.statSync(extensionPath).ctime;
-    extension.metadata.identifier = `${extension.metadata.publisher.toLowerCase()}.${extension.id.toLowerCase()}`;
-    extension.metadata.language = PackageManifest.Metadata?.Identity?.$?.Language || 'en-US';
-    extension.metadata.categories = npmManifest.categories || [];
+      /* METADATA */
+      extension.metadata.description = PackageManifest.Metadata?.Description?._;
+      extension.metadata.publisher = PackageManifest.Metadata?.Identity?.$?.Publisher;
+      extension.metadata.publishedAt = fs.statSync(extensionPath).ctime;
+      extension.metadata.identifier = `${extension.metadata.publisher.toLowerCase()}.${extension.id.toLowerCase()}`;
+      extension.metadata.language = PackageManifest.Metadata?.Identity?.$?.Language || 'en-US';
+      extension.metadata.categories = npmManifest.categories || [];
 
-    /* ASSETS */
-    const readmePath = PackageManifest.Assets?.Asset?.find(
-      (asset) => asset?.$?.Type === 'Microsoft.VisualStudio.Services.Content.Details'
-    )?.$?.Path;
-    const changelogPath = PackageManifest.Assets?.Asset?.find(
-      (asset) => asset?.$?.Type === 'Microsoft.VisualStudio.Services.Content.Changelog'
-    )?.$?.Path;
-    const imagePath = PackageManifest.Metadata?.Icon;
+      /* ASSETS */
+      const assetsArray = toArray(PackageManifest.Assets?.Asset);
+      const readmePath = assetsArray.find(
+        (asset) => asset?.$?.Type === 'Microsoft.VisualStudio.Services.Content.Details'
+      )?.$?.Path;
+      const changelogPath = assetsArray.find(
+        (asset) => asset?.$?.Type === 'Microsoft.VisualStudio.Services.Content.Changelog'
+      )?.$?.Path;
+      const imagePath = PackageManifest.Metadata?.Icon;
 
-    extension.assets.readme = readmePath ? zip.readAsText(readmePath) : '';
-    extension.assets.changelog = changelogPath ? zip.readAsText(changelogPath) : '';
-    extension.assets.image = imagePath
-      ? `data:image/png;base64,${Buffer.from(zip.readFile(imagePath) as Buffer).toString('base64')}`
-      : '';
+      extension.assets.readme = readmePath ? zip.readAsText(readmePath) : '';
+      extension.assets.changelog = changelogPath ? zip.readAsText(changelogPath) : '';
+      extension.assets.image = imagePath
+        ? `data:image/png;base64,${Buffer.from(zip.readFile(imagePath) as Buffer).toString('base64')}`
+        : '';
 
-    /* LINKS */
-    extension.links.getStarted = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Getstarted'))?.$?.Value || '';
-    extension.links.learn = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Learn'))?.$?.Value || '';
-    extension.links.repository = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Repository'))?.$?.Value || '';
-    extension.links.support = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Support'))?.$?.Value || '';
+      /* LINKS */
+      extension.links.getStarted = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Getstarted'))?.$?.Value || '';
+      extension.links.learn = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Learn'))?.$?.Value || '';
+      extension.links.repository = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Repository'))?.$?.Value || '';
+      extension.links.support = propertiesArray?.find((x) => x?.$?.Id?.endsWith('Links.Support'))?.$?.Value || '';
 
-    extensions.push(extension);
+      extensions.push(extension);
+    } catch (err: unknown) {
+      console.error(`Failed to read extension ${extensionPath}`, err);
+      failures.push({ path: extensionPath, error: err instanceof Error ? err.message : String(err) });
+    }
   }
 
-  return extensions;
+  return { extensions, failures };
 };
 
 /**

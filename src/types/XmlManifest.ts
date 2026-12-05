@@ -6,7 +6,7 @@ interface Property {
 }
 
 interface Properties {
-  Property: Property[];
+  Property?: Property | Property[];
 }
 
 interface Identity {
@@ -62,7 +62,7 @@ interface PackageManifest {
   };
   Dependencies: string;
   Assets: {
-    Asset: Asset[];
+    Asset?: Asset | Asset[];
   };
 }
 
