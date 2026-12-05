@@ -29,7 +29,7 @@ export class DetailsPanel {
     // new panel
     const panel = vscode.window.createWebviewPanel(
       CONSTANTS.extensionDetailsView,
-      pkg.extension.name,
+      pkg.extension?.name || pkg.id,
       vscode.ViewColumn.One,
       getWebviewOptions(extensionUri)
     );
@@ -71,7 +71,8 @@ export class DetailsPanel {
     if (DetailsPanel.currentPkg) {
       const newIndex = DetailsPanel.currentPkg.extensions.findIndex((x) => x.identity.version === version);
       if (newIndex === -1) {
-        // error handling
+        console.error(`Failed to select version ${version}: not available for package ${DetailsPanel.currentPkg.id}`);
+        return;
       }
       DetailsPanel.currentPkg.selectedIndex = newIndex;
       this.update(DetailsPanel.currentPkg);
@@ -80,6 +81,14 @@ export class DetailsPanel {
 
   public update(pkg: Package) {
     DetailsPanel.currentPkg = pkg;
+    if (!pkg.extension) {
+      console.error(
+        `pvmp: cannot update details panel for package ${pkg.id}: no selected extension (versions: ${
+          pkg.extensions.map((x) => x.identity.version).join(', ') || 'none'
+        })`
+      );
+      return;
+    }
     this._panel.title = pkg.extension.name;
     this._panel.webview.html = this._getHtmlForWebView(this._panel.webview, pkg);
   }
@@ -200,6 +209,10 @@ export class DetailsPanel {
                   <tr>
                     <td>Platform</td>
                     <td>${pkg.extension.identity.target}</td>
+                  </tr>
+                  <tr>
+                    <td>Source</td>
+                    <td>${ext.source || 'Unknown'}</td>
                   </tr>
                 </table>
               </div>

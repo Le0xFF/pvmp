@@ -92,6 +92,10 @@
       {
         "command": "pvmp.sortRecent",
         "title": "Recently updated"
+      },
+      {
+        "command": "pvmp.sortSource",
+        "title": "Group by source"
       }
     ],
     "viewsContainers": {
@@ -182,11 +186,12 @@
             "enum": [
               "nameAsc",
               "nameDesc",
-              "recent"
+              "recent",
+              "source"
             ],
             "default": "nameAsc",
             "order": 2,
-            "description": "sort order of the extension list (A to Z, Z to A, or recently updated)"
+            "description": "sort order of the extension list (A to Z, Z to A, recently updated, or grouped by source directory)"
           }
         }
       }
@@ -230,6 +235,10 @@
         },
         {
           "command": "pvmp.sortRecent",
+          "when": "view == pvmp-extensions"
+        },
+        {
+          "command": "pvmp.sortSource",
           "when": "view == pvmp-extensions"
         }
       ],

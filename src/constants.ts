@@ -21,10 +21,12 @@ export const CONSTANTS = {
   cmdSortNameAsc: 'pvmp.sortNameAsc',
   cmdSortNameDesc: 'pvmp.sortNameDesc',
   cmdSortRecent: 'pvmp.sortRecent',
+  cmdSortSource: 'pvmp.sortSource',
   propSort: 'privateMarketplace.sort',
   sortNameAsc: 'nameAsc',
   sortNameDesc: 'nameDesc',
   sortRecent: 'recent',
+  sortSource: 'source',
   treeView: 'pvmp-extensions',
   extensionDetailsView: 'pvmp-extension-details',
 };

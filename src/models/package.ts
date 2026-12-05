@@ -66,6 +66,24 @@ export class Package {
   }
 
   /**
+   * Gets the unique source directories this package's extensions are available in,
+   * in the order the extensions were added.
+   * @returns {string[]} The unique source directory paths of the package's extensions.
+   */
+  getSources(): string[] {
+    return [...new Set(this.extensions.map((ext) => ext.source).filter((source) => source.length > 0))];
+  }
+
+  /**
+   * Checks whether any version of the package is available in the given source directory.
+   * @param {string} source - The source directory path to check.
+   * @returns {boolean} True if any extension of the package lives in the given source directory.
+   */
+  hasSource(source: string): boolean {
+    return this.extensions.some((ext) => ext.source === source);
+  }
+
+  /**
    * Sorts the extensions in descending order based on their version.
    */
   sort(): void {

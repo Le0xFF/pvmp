@@ -18,6 +18,11 @@ export class Extension {
   extensionPath: string = '';
 
   /**
+   * The path of the source directory the `.vsix` file of this extension was found in.
+   */
+  source: string = '';
+
+  /**
    * Information about the identity of the extension.
    */
   identity: Identity = new Identity();

@@ -11,7 +11,7 @@ import {
   uninstallExtension,
 } from './utils';
 import { DetailsPanel } from './views/detailsPanel';
-import { TreeViewProvider } from './views/treeViewProvider';
+import { packageOf, TreeViewProvider, TreeNode } from './views/treeViewProvider';
 
 // TODO: check vscode engine
 
@@ -32,7 +32,9 @@ export function activate(context: vscode.ExtensionContext) {
 
   vscode.commands.registerCommand(CONSTANTS.cmdUpdateBadge, async (pkgs: Package[]) => {
     const length = pkgs.filter((x) => x.isUpdateAvailable()).length;
-    treeView.badge = { tooltip: length ? 'Updates Available' : '', value: length };
+    // NOTE: keep this always an object — passing null crashes this VSCodium build's
+    // exthost badge setter (isViewBadge reads .value without a null guard).
+    treeView.badge = { value: length, tooltip: length ? 'Updates Available' : '' };
 
     const autoUpdate = (await vscode.workspace.getConfiguration('')?.get(CONSTANTS.propAutoUpdate)) || false;
     if (autoUpdate && length) {
@@ -70,19 +72,31 @@ export function activate(context: vscode.ExtensionContext) {
   registerSortCommand(CONSTANTS.cmdSortNameAsc, CONSTANTS.sortNameAsc);
   registerSortCommand(CONSTANTS.cmdSortNameDesc, CONSTANTS.sortNameDesc);
   registerSortCommand(CONSTANTS.cmdSortRecent, CONSTANTS.sortRecent);
+  registerSortCommand(CONSTANTS.cmdSortSource, CONSTANTS.sortSource);
 
   vscode.commands.registerCommand(CONSTANTS.cmdView, (pkg: Package) => {
     DetailsPanel.show(pkg, context.extensionUri);
     DetailsPanel.currentPanel?.update(pkg);
   });
 
-  vscode.commands.registerCommand(CONSTANTS.cmdUpdate, async (pkg: Package) => {
-    await vscode.commands.executeCommand(CONSTANTS.cmdInstall, pkg);
+  vscode.commands.registerCommand(CONSTANTS.cmdUpdate, async (element: Package | TreeNode | undefined) => {
+    const pkg = packageOf(element);
+    if (!pkg || !pkg.extension) {
+      void vscode.window.showWarningMessage('Select an extension in the Private Marketplace view first.');
+      return;
+    }
+    await vscode.commands.executeCommand(CONSTANTS.cmdInstall, element);
     vscode.commands.executeCommand('workbench.action.reloadWindow');
   });
 
-  vscode.commands.registerCommand(CONSTANTS.cmdInstall, async (pkg: Package) => {
-    const installedVersion = await installExtension(pkg, context);
+  vscode.commands.registerCommand(CONSTANTS.cmdInstall, async (element: Package | TreeNode | undefined) => {
+    const pkg = packageOf(element);
+    if (!pkg || !pkg.extension) {
+      void vscode.window.showWarningMessage('Select an extension in the Private Marketplace view first.');
+      return;
+    }
+    const target = element instanceof TreeNode ? element.scopedExtension : undefined;
+    const installedVersion = await installExtension(pkg, context, target);
     if (installedVersion) {
       pkg.installedVersion = installedVersion;
 
@@ -91,7 +105,12 @@ export function activate(context: vscode.ExtensionContext) {
     }
   });
 
-  vscode.commands.registerCommand(CONSTANTS.cmdUninstall, async (pkg: Package) => {
+  vscode.commands.registerCommand(CONSTANTS.cmdUninstall, async (element: Package | TreeNode | undefined) => {
+    const pkg = packageOf(element);
+    if (!pkg || !pkg.extension) {
+      void vscode.window.showWarningMessage('Select an extension in the Private Marketplace view first.');
+      return;
+    }
     const uninstalled = await uninstallExtension(pkg);
     if (uninstalled) {
       pkg.installedVersion = '';

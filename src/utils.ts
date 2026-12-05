@@ -41,10 +41,21 @@ const getExtensionPathsRecursively = (dir: string, depth: number, extensionPaths
   return extensionPaths;
 };
 
+let logChannel: vscode.OutputChannel | undefined;
+
+/**
+ * Lazily creates and returns the 'Private Marketplace' output channel.
+ * @returns The output channel used for reporting scan failures.
+ */
+const getLogChannel = (): vscode.OutputChannel => {
+  logChannel ??= vscode.window.createOutputChannel('Private Marketplace');
+  return logChannel;
+};
+
 /**
  * Gets the list of packages (collections of extensions) in a directory.
  * Files that could not be read (e.g. corrupt or invalid .vsix files) are skipped,
- * and a warning message listing them is shown to the user.
+ * and each failure is reported via a warning message and the 'Private Marketplace' output channel (and console).
  * @param dir - The directory to search for extensions.
  * @returns A promise resolving to an array of packages.
  */
@@ -53,6 +64,13 @@ export const getPackages = async (dirs: string[]): Promise<Package[]> => {
   const scan = await getExtensions(dirs);
 
   if (scan.failures.length) {
+    const channel = getLogChannel();
+    for (const failure of scan.failures) {
+      channel.appendLine(`Skipped unreadable extension file: ${failure.path} (${failure.error})`);
+    }
+    console.warn(
+      `pvmp: ${scan.failures.length} extension file(s) could not be read and were skipped (see Private Marketplace output channel)`
+    );
     const listed = scan.failures
       .slice(0, 5)
       .map((f) => f.path)
@@ -109,17 +127,60 @@ interface ExtensionFailure {
 }
 
 /**
+ * Checks whether a file path lies inside (or equals) the given source directory,
+ * tolerating source paths with or without a trailing path separator.
+ * @param file - The file path to check.
+ * @param source - The configured source directory.
+ * @returns True if the file is inside the source directory.
+ */
+const isInsideSource = (file: string, source: string): boolean =>
+  file === source || file.startsWith(source.endsWith(path.sep) ? source : source + path.sep);
+
+/**
+ * Gets the most specific (longest) configured source directory that a file path lies inside.
+ * @param file - The file path to attribute.
+ * @param dirs - The configured source directories.
+ * @returns The longest matching source directory, or undefined if none match.
+ */
+const longestMatchingSource = (file: string, dirs: string[]): string | undefined => {
+  let best: string | undefined;
+  for (const source of dirs) {
+    if (isInsideSource(file, source) && (best === undefined || source.length > best.length)) {
+      best = source;
+    }
+  }
+  return best;
+};
+
+/**
  * Gets the list of extensions in a directory.
- * @param dir - The directory to search for extensions.
+ * Each source directory is searched (recursively, max depth 3) for `.vsix` files; the union of
+ * all found file paths is parsed once each, and each returned extension's `source` property is the
+ * most specific (longest) configured source directory the file lies inside, so a nested source
+ * shadows an enclosing one (files not under any nested source keep the outer source).
+ * @param dir - The directories to search for extensions.
  * @returns A promise resolving to the readable extensions and the files that could not be read.
  */
 const getExtensions = async (dirs: string[]): Promise<{ extensions: Extension[]; failures: ExtensionFailure[] }> => {
-  const extensionPaths = dirs.map((dir) => getExtensionPathsRecursively(dir, 3)).flat();
   const extensions: Extension[] = [];
   const failures: ExtensionFailure[] = [];
   const parser = new xml2js.Parser({ explicitArray: false });
 
+  const discoveredBy = new Map<string, string>();
+  const extensionPaths: string[] = [];
+  for (const source of dirs) {
+    for (const extensionPath of getExtensionPathsRecursively(source, 3)) {
+      if (!discoveredBy.has(extensionPath)) {
+        discoveredBy.set(extensionPath, source);
+        extensionPaths.push(extensionPath);
+      }
+    }
+  }
+
   for (const extensionPath of extensionPaths) {
+    // Attribute each file to the most specific source that contains it; fall back to the source
+    // whose scan discovered the file (should not happen for paths above).
+    const source = longestMatchingSource(extensionPath, dirs) ?? discoveredBy.get(extensionPath) ?? '';
     try {
       const zip = new AdmZip(extensionPath);
       const extManifest = (await parser.parseStringPromise(zip.readAsText('extension.vsixmanifest'))) as Manifest;
@@ -136,6 +197,7 @@ const getExtensions = async (dirs: string[]): Promise<{ extensions: Extension[];
       extension.name = PackageManifest.Metadata?.DisplayName;
       extension.id = PackageManifest.Metadata?.Identity?.$?.Id;
       extension.extensionPath = extensionPath;
+      extension.source = source;
 
       const propertiesArray = toArray(PackageManifest.Metadata?.Properties?.Property);
 
@@ -216,21 +278,27 @@ const getExtensionInstalledVersion = (identifier: string): string => {
  * Installs an extension from a package.
  * @param pkg - The package containing the extension to install.
  * @param ctx - The VSCode extension context.
+ * @param target - Optional specific version (e.g. from a source-scoped row); defaults to the package's selected extension.
  * @returns A promise resolving to the installed version of the extension.
  */
-export const installExtension = async (pkg: Package, ctx: vscode.ExtensionContext): Promise<string> => {
+export const installExtension = async (
+  pkg: Package,
+  ctx: vscode.ExtensionContext,
+  target?: Extension
+): Promise<string> => {
+  const ext = target ?? pkg.extension;
   const downloadDir = downloadDirectoryExists(ctx);
-  const copiedExtensionPath = path.join(downloadDir, path.basename(pkg.extension.extensionPath));
+  const copiedExtensionPath = path.join(downloadDir, path.basename(ext.extensionPath));
 
-  if (!fs.existsSync(pkg.extension.extensionPath)) {
+  if (!fs.existsSync(ext.extensionPath)) {
     await vscode.window.showErrorMessage(
-      `Failed to install ${pkg.extension.id}:v${pkg.extension.identity.version} visx file doesn't exist`
+      `Failed to install ${ext.id}:v${ext.identity.version} visx file doesn't exist`
     );
     return '';
   }
 
   // Copy extension to the download directory
-  fs.copyFileSync(pkg.extension.extensionPath, copiedExtensionPath);
+  fs.copyFileSync(ext.extensionPath, copiedExtensionPath);
 
   try {
     // Install the extension
@@ -239,14 +307,12 @@ export const installExtension = async (pkg: Package, ctx: vscode.ExtensionContex
     // Cleanup
     fs.rmSync(copiedExtensionPath);
 
-    vscode.window.showInformationMessage(
-      `Successfully installed ${pkg.extension.id}:v${pkg.extension.identity.version}`
-    );
-    return pkg.extension.identity.version;
+    vscode.window.showInformationMessage(`Successfully installed ${ext.id}:v${ext.identity.version}`);
+    return ext.identity.version;
   } catch (err: unknown) {
     console.error(err);
     await vscode.window.showErrorMessage(
-      `Failed to install ${pkg.extension.id}:v${pkg.extension.identity.version} with error ${String(err)}`
+      `Failed to install ${ext.id}:v${ext.identity.version} with error ${String(err)}`
     );
   }
 

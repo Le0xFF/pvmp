@@ -1,8 +1,17 @@
+import path from 'path';
 import * as vscode from 'vscode';
 
 import { CONSTANTS } from '../constants';
+import { Extension } from '../models/extension';
 import { Package } from '../models/package';
 import { getExtensionSources, getPackages } from '../utils';
+
+/**
+ * Returns the Package behind a tree element, or the element itself if it is
+ * already a Package; undefined for anything else (e.g. SourceGroupNode, palette invocation).
+ */
+export const packageOf = (element: Package | TreeNode | undefined): Package | undefined =>
+  element instanceof TreeNode ? element.pkg : element instanceof Package ? element : undefined;
 
 const nameOf = (pkg: Package): string => pkg.extension?.name || pkg.id;
 
@@ -12,11 +21,13 @@ const compareByName = (a: Package, b: Package): number =>
 const compareByRecent = (a: Package, b: Package): number =>
   (b.extension?.metadata.publishedAt.getTime() ?? 0) - (a.extension?.metadata.publishedAt.getTime() ?? 0);
 
-export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode> {
-  private _onDidChangeTreeData: vscode.EventEmitter<TreeNode | undefined | void> = new vscode.EventEmitter<
-    TreeNode | undefined | void
-  >();
-  readonly onDidChangeTreeData: vscode.Event<TreeNode | undefined | void> = this._onDidChangeTreeData.event;
+export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode | SourceGroupNode> {
+  private _onDidChangeTreeData: vscode.EventEmitter<TreeNode | SourceGroupNode | undefined | void> =
+    new vscode.EventEmitter<TreeNode | SourceGroupNode | undefined | void>();
+  readonly onDidChangeTreeData: vscode.Event<TreeNode | SourceGroupNode | undefined | void> =
+    this._onDidChangeTreeData.event;
+
+  private packages: Package[] = [];
 
   constructor() {}
 
@@ -24,11 +35,45 @@ export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode> {
     this._onDidChangeTreeData.fire(undefined);
   }
 
-  getTreeItem(element: Package): vscode.TreeItem {
+  getTreeItem(element: Package | SourceGroupNode | TreeNode): vscode.TreeItem {
+    if (element instanceof SourceGroupNode || element instanceof TreeNode) {
+      return element;
+    }
+
     return new TreeNode(element);
   }
-  getChildren(): Thenable<TreeNode[]> {
-    return this.getData();
+
+  async getChildren(element?: SourceGroupNode): Promise<TreeNode[] | SourceGroupNode[]> {
+    if (!element) {
+      const packages = await this.getData();
+
+      const sortMode = (await vscode.workspace.getConfiguration('')?.get(CONSTANTS.propSort)) ?? CONSTANTS.sortNameAsc;
+      if (sortMode === CONSTANTS.sortSource) {
+        const bySource = new Map<string, Package[]>();
+        for (const pkg of packages) {
+          for (const source of pkg.getSources()) {
+            const list = bySource.get(source) ?? [];
+            list.push(pkg);
+            bySource.set(source, list);
+          }
+        }
+
+        return [...bySource.entries()]
+          .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: 'base' }))
+          .map(([source, pkgs]) => new SourceGroupNode(source, pkgs.length));
+      }
+
+      return packages.map((pkg) => new TreeNode(pkg));
+    }
+
+    if (element instanceof SourceGroupNode) {
+      return this.packages
+        .filter((pkg) => pkg.hasSource(element.sourcePath))
+        .sort(compareByName)
+        .map((pkg) => new TreeNode(pkg, element.sourcePath));
+    }
+
+    return [];
   }
 
   async getData(): Promise<Package[]> {
@@ -44,14 +89,43 @@ export class TreeViewProvider implements vscode.TreeDataProvider<TreeNode> {
       packages.sort(compareByName);
     }
 
+    this.packages = packages;
+
     return packages;
   }
 }
 
-class TreeNode extends vscode.TreeItem {
-  constructor(pkg: Package) {
-    super(pkg.extension.name, vscode.TreeItemCollapsibleState.None);
-    this.id = pkg.id;
+class SourceGroupNode extends vscode.TreeItem {
+  readonly sourcePath: string;
+
+  constructor(sourcePath: string, packageCount: number) {
+    super(path.basename(sourcePath) || sourcePath, vscode.TreeItemCollapsibleState.Expanded);
+
+    this.sourcePath = sourcePath;
+    this.id = sourcePath;
+    this.iconPath = new vscode.ThemeIcon('folder');
+    this.description = sourcePath;
+    this.tooltip = `${sourcePath} — ${packageCount} extension${packageCount === 1 ? '' : 's'}`;
+    this.contextValue = 'source';
+  }
+}
+
+export class TreeNode extends vscode.TreeItem {
+  readonly pkg: Package;
+  readonly scopedExtension: Extension | undefined;
+
+  constructor(pkg: Package, idScope?: string) {
+    const ext = pkg.extension;
+    if (!ext) {
+      console.error(
+        `pvmp: package ${pkg.id} has no selectable extension (versions: ${
+          (pkg.extensions ?? []).map((x) => x.identity.version).join(', ') || 'none'
+        })`
+      );
+    }
+    super(ext?.name || pkg.id, vscode.TreeItemCollapsibleState.None);
+    this.pkg = pkg;
+    this.id = idScope ? `${idScope}\u0000${pkg.id}` : pkg.id;
     this.iconPath = new vscode.ThemeIcon(
       'extensions',
       pkg.isUpdateAvailable() ? new vscode.ThemeColor('privateMarketplace.updateIconColor') : undefined
@@ -61,8 +135,12 @@ class TreeNode extends vscode.TreeItem {
       title: '',
       arguments: [pkg],
     };
-    this.description = pkg.installedVersion ? (pkg.isUpdateAvailable() ? 'Update Available' : 'Up-to-Date') : '';
-    this.tooltip = pkg.extension.metadata.description;
+    const scoped = idScope ? (pkg.extensions ?? []).find((e) => e.source === idScope) : undefined;
+    this.scopedExtension = scoped;
+    const versionPart = scoped ? `v${scoped.identity.version}` : '';
+    const status = pkg.installedVersion ? (pkg.isUpdateAvailable() ? 'Update Available' : 'Up-to-Date') : '';
+    this.description = versionPart && status ? `${versionPart} · ${status}` : versionPart || status;
+    this.tooltip = ext?.metadata.description;
     this.contextValue = !pkg.installedVersion ? 'install' : pkg.isUpdateAvailable() ? 'update' : 'uninstall';
   }
 }
